@@ -8,10 +8,6 @@ import requests
 import streamlit as st
 import pandas as pd
 import numpy as np
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from PIL import Image
 from google.auth.transport.requests import Request
 from database import get_gspread_client, load_sheet_data
 from infographics import render_clipboard_component
@@ -169,6 +165,7 @@ def _make_transparent_logo_data_uri(img_url, tolerance=38):
     if not img_url:
         return ""
     try:
+        from PIL import Image
         resp = requests.get(img_url, timeout=10)
         if resp.status_code != 200:
             return img_url
@@ -366,6 +363,10 @@ def _compute_radar_scores_for_team(df_filtered, team_name, bm_lookup):
 
 def _generate_charts_image(rpt, theme_mode="dark"):
     """6각형 레이더 차트 + 누적 승점(xPts) & ROI 추이 그래프를 1장의 고해상도 PNG로 생성"""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
     is_dark = (theme_mode == "dark")
     bg_c = "#0f172a" if is_dark else "#ffffff"
     panel_c = "#1e293b" if is_dark else "#f8fafc"
@@ -379,7 +380,6 @@ def _generate_charts_image(rpt, theme_mode="dark"):
 
     fig = plt.figure(figsize=(10.5, 4.3), dpi=160, facecolor=bg_c)
 
-    # 1. 좌측: 6각형 레이더 차트
     ax1 = fig.add_subplot(1, 2, 1, polar=True, facecolor=panel_c)
     labels = ["ATK", "DEF", "CTL", "FIN", "MNT", "VAL"]
     angles = np.linspace(0, 2 * np.pi, len(labels), endpoint=False).tolist()
@@ -411,7 +411,6 @@ def _generate_charts_image(rpt, theme_mode="dark"):
     for t in leg1.get_texts():
         t.set_color(txt_c)
 
-    # 2. 우측: 시즌 누적 승점 vs xPts & 누적 ROI 추이
     ax2 = fig.add_subplot(1, 2, 2, facecolor=panel_c)
     rounds = list(range(1, len(rpt["cum_pts"]) + 1))
     ax2.plot(rounds, rpt["cum_pts"], color=c_main, linewidth=2.4, marker="o", markersize=4, label="Actual Pts")
@@ -445,10 +444,13 @@ def _generate_charts_image(rpt, theme_mode="dark"):
     fig.savefig(buf, format="png", facecolor=bg_c, bbox_inches="tight")
     plt.close(fig)
     png_bytes = buf.getvalue()
-   b64 = base64.b64encode(png_bytes).decode("utf-8")
+    b64 = base64.b64encode(png_bytes).decode("utf-8")
     return f"data:image/png;base64,{b64}", png_bytes
 
+
+# ==================== PART 1 끝 (엔터 1번 후 PART 2 붙여넣기) ====================
 def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
+    is_dark = (theme_mode == "dark")
 
     # 테마별 컬러 팔레트
     p = {
