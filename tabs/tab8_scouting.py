@@ -459,27 +459,106 @@ def _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=3):
     return pd.DataFrame(rows)
 
 
-def _analyze_round_matchups(fixture_text, df_rank):
-    """입력된 라운드 경기 목록을 분석해 리포트 작성 추천 순위와 사유를 반환"""
-    if df_rank.empty or not fixture_text.strip():
+def _load_round_scan_fixtures(spreadsheet_id):
+    """구글 시트 '라운드스캔' 탭에서 당일 경기 목록을 자동으로 읽어옴"""
+    df_rs = load_sheet_data("라운드스캔", spreadsheet_id)
+    if df_rs.empty:
+        df_rs = load_sheet_data("라운드 스캔", spreadsheet_id)
+    if df_rs.empty:
+        return [], []
+
+    cols = [str(c).strip() for c in df_rs.columns]
+    df_rs.columns = cols
+
+    hm_col = (
+        next((c for c in cols if c == "홈팀"), None)
+        or next((c for c in cols if "홈팀" in c), None)
+        or next((c for c in cols if c in ("홈", "Home", "HOME")), None)
+    )
+    aw_col = (
+        next((c for c in cols if c == "원정팀"), None)
+        or next((c for c in cols if "원정팀" in c), None)
+        or next((c for c in cols if c in ("원정", "Away", "AWAY")), None)
+    )
+    lg_col = next((c for c in cols if any(k in c for k in ["리그명", "리그", "대회"])), None)
+    dt_col = next((c for c in cols if any(k in c for k in ["경기날짜", "날짜", "일시", "시간", "Date"])), None)
+    match_col = next((c for c in cols if any(k in c for k in ["경기명", "대진", "매치", "경기"])), None)
+
+    fixtures = []
+    seen = set()
+    if hm_col and aw_col:
+        for _, r in df_rs.iterrows():
+            hm = str(r.get(hm_col, "")).strip()
+            aw = str(r.get(aw_col, "")).strip()
+            if not hm or not aw or hm.lower() == "nan" or aw.lower() == "nan":
+                continue
+            lg = str(r.get(lg_col, "")).strip() if lg_col else ""
+            if lg.lower() == "nan":
+                lg = ""
+            dt = str(r.get(dt_col, "")).strip() if dt_col else ""
+            if dt.lower() == "nan":
+                dt = ""
+            key = (hm, aw, lg)
+            if key not in seen:
+                seen.add(key)
+                fixtures.append({"home": hm, "away": aw, "league": lg, "date": dt})
+    elif match_col:
+        for _, r in df_rs.iterrows():
+            raw = str(r.get(match_col, "")).strip()
+            if not raw or raw.lower() == "nan":
+                continue
+            parts = re.split(r"\s+(?:vs|VS|Vs|v|V|대)\s+|\s*[-:]\s*", raw, maxsplit=1)
+            if len(parts) < 2:
+                continue
+            hm, aw = parts[0].strip(), parts[1].strip()
+            lg = str(r.get(lg_col, "")).strip() if lg_col else ""
+            if lg.lower() == "nan":
+                lg = ""
+            dt = str(r.get(dt_col, "")).strip() if dt_col else ""
+            if dt.lower() == "nan":
+                dt = ""
+            key = (hm, aw, lg)
+            if hm and aw and key not in seen:
+                seen.add(key)
+                fixtures.append({"home": hm, "away": aw, "league": lg, "date": dt})
+
+    return fixtures, cols
+
+
+def _analyze_round_matchups(fixtures, df_rank):
+    """라운드스캔 경기 리스트를 분석해 리포트 작성 추천 순위와 사유를 반환"""
+    if df_rank.empty or not fixtures:
         return pd.DataFrame()
 
-    # 팀명 룩업 (일반리그 우선, 경기수 많은 순)
     df_sorted = df_rank.sort_values(by=["대회구분", "경기"], ascending=[True, False])
+    exact_by_lg, norm_by_lg = {}, {}
     exact_map, norm_map = {}, {}
     for _, r in df_sorted.iterrows():
         tn = str(r["팀명"]).strip()
+        lg = str(r["리그"]).strip()
+        nk = _norm_team_key(tn)
+        lk = _norm_team_key(lg)
+        if (tn, lg) not in exact_by_lg:
+            exact_by_lg[(tn, lg)] = r
+        if (nk, lk) not in norm_by_lg:
+            norm_by_lg[(nk, lk)] = r
         if tn not in exact_map:
             exact_map[tn] = r
-        nk = _norm_team_key(tn)
         if nk not in norm_map:
             norm_map[nk] = r
 
-    def _find_team(raw_name):
+    def _find_team(raw_name, raw_lg=""):
         t = str(raw_name).strip()
+        lg = str(raw_lg).strip()
+        nk = _norm_team_key(t)
+        lk = _norm_team_key(lg)
+        if lg:
+            if (t, lg) in exact_by_lg:
+                return exact_by_lg[(t, lg)]
+            if (nk, lk) in norm_by_lg:
+                return norm_by_lg[(nk, lk)]
         if t in exact_map:
             return exact_map[t]
-        nk = _norm_team_key(t)
         if nk in norm_map:
             return norm_map[nk]
         for k, v in norm_map.items():
@@ -488,23 +567,23 @@ def _analyze_round_matchups(fixture_text, df_rank):
         return None
 
     results = []
-    for line in fixture_text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        parts = re.split(r"\s+(?:vs|VS|Vs|v|V|대)\s+|\s*[-:]\s*", line, maxsplit=1)
-        if len(parts) < 2:
-            continue
-        h_raw, a_raw = parts[0].strip(), parts[1].strip()
-        hr, ar = _find_team(h_raw), _find_team(a_raw)
+    for fx in fixtures:
+        h_raw, a_raw = fx["home"], fx["away"]
+        lg_raw, dt_raw = fx.get("league", ""), fx.get("date", "")
+        hr, ar = _find_team(h_raw, lg_raw), _find_team(a_raw, lg_raw)
+
         if hr is None or ar is None:
             results.append({
-                "경기": f"{h_raw} vs {a_raw}", "추천점수": 0.0, "추천태그": "⚠️ 데이터 매칭 실패",
+                "날짜": dt_raw or "-",
+                "리그": lg_raw or "-",
+                "경기": f"{h_raw} vs {a_raw}",
+                "추천점수": 0.0,
+                "추천태그": "⚠️ 데이터 매칭 실패",
                 "홈팀(등급/점수)": f"{h_raw} (미매칭)" if hr is None else f"{hr['팀명']} ({hr['등급']}/{hr['종합점수']})",
                 "원정팀(등급/점수)": f"{a_raw} (미매칭)" if ar is None else f"{ar['팀명']} ({ar['등급']}/{ar['종합점수']})",
                 "홈팀_실제명": hr["팀명"] if hr is not None else "",
                 "원정팀_실제명": ar["팀명"] if ar is not None else "",
-                "핵심포인트": "팀명을 경기내용 시트와 동일하게 입력해 주세요."
+                "핵심포인트": "경기내용 시트에 해당 팀 데이터가 부족하거나 팀명이 다릅니다."
             })
             continue
 
@@ -514,7 +593,6 @@ def _analyze_round_matchups(fixture_text, df_rank):
         avg_atk = (hr["ATK"] + ar["ATK"]) / 2.0
         form_sum = hr["최근5승점"] + ar["최근5승점"]
 
-        # 리포트 작성 추천도 점수 계산 (화제성 + 접전도 + 수익성 + 최근 폼)
         rec_score = round(
             avg_power * 0.55
             + max(0.0, 20.0 - power_gap) * 0.8
@@ -539,6 +617,8 @@ def _analyze_round_matchups(fixture_text, df_rank):
 
         point_txt = f"홈 {hr['최근5경기']}(ROI {hr['ROI']:+.1f}%) vs 원정 {ar['최근5경기']}(ROI {ar['ROI']:+.1f}%)"
         results.append({
+            "날짜": dt_raw or "-",
+            "리그": lg_raw or hr["리그"],
             "경기": f"{hr['팀명']} vs {ar['팀명']}",
             "추천점수": rec_score,
             "추천태그": " · ".join(tags[:2]),
@@ -1100,7 +1180,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
 
     sub_rank, sub_round, sub_indiv = st.tabs([
         "🏆 전체 팀 파워 랭킹 TOP 20",
-        "🎯 라운드 경기 리포트 추천",
+        "🎯 라운드스캔 경기 추천",
         "📋 개별 팀 종합 스카우팅 리포트"
     ])
 
@@ -1146,32 +1226,28 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                     rank_html = generate_naver_power_ranking_infographic(df_sorted, meta_sn, meta_lg, sort_opt, theme_mode=theme_mode)
                     render_clipboard_component(rank_html, f"t8_clip_rank_{theme_mode}", height=min(980, 260 + len(df_sorted) * 38))
 
-    # ==================== 서브 탭 2: 라운드 경기 리포트 추천 ====================
+    # ==================== 서브 탭 2: 라운드스캔 경기 자동 추천 ====================
     with sub_round:
-        st.caption("이번 라운드 경기 목록을 한 줄에 한 경기씩 입력하면, 어떤 경기를 스카우팅 리포트로 작성하면 가장 좋을지 추천 순위와 포인트를 뽑아드립니다.")
-        fixture_input = st.text_area(
-            "📝 라운드 경기 목록 입력 (예: 아스날 vs 첼시)",
-            height=150,
-            placeholder="아스날 vs 첼시\n리버풀 vs 맨체스터 시티\n레알 마드리드 - 바르셀로나",
-            key="scout_round_fixtures"
-        )
-        if st.button("🎯 리포트 작성 추천 경기 분석하기", type="primary", use_container_width=True, key="btn_run_round_rec"):
-            if not fixture_input.strip():
-                st.warning("⚠️ 분석할 경기 목록을 입력해 주세요.")
-            else:
-                with st.spinner("입력된 경기들의 양 팀 전력·최근 폼·ROI를 교차 분석 중입니다..."):
+        st.caption("구글 시트의 '라운드스캔' 탭에 등록된 당일 경기들을 자동으로 불러와, 리포트로 작성하면 가장 반응이 좋을 경기 순위와 포인트를 추천합니다.")
+        if st.button("🎯 '라운드스캔' 시트 경기 자동 불러오기 & 추천 분석", type="primary", use_container_width=True, key="btn_run_round_rec"):
+            with st.spinner("'라운드스캔' 시트의 경기 목록과 양 팀 전력·최근 폼·ROI를 교차 분석 중입니다..."):
+                fixtures, rs_cols = _load_round_scan_fixtures(spreadsheet_id)
+                if not fixtures:
+                    st.warning(f"⚠️ '라운드스캔' 시트에서 경기를 찾지 못했습니다. (감지된 컬럼: {rs_cols if rs_cols else '시트 없음'})")
+                    st.session_state.pop("t8_round_rec_df", None)
+                else:
                     bm_lookup, _ = _build_odds_lookups_cached(spreadsheet_id, tuple(overseas_bookmakers))
                     df_rank_all = _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=1)
-                    df_rec = _analyze_round_matchups(fixture_input, df_rank_all)
+                    df_rec = _analyze_round_matchups(fixtures, df_rank_all)
                     st.session_state["t8_round_rec_df"] = df_rec
 
         if "t8_round_rec_df" in st.session_state:
             df_rec = st.session_state["t8_round_rec_df"]
             if df_rec.empty:
-                st.info("💡 인식된 경기가 없습니다. '홈팀 vs 원정팀' 형식으로 입력해 주세요.")
+                st.info("💡 분석할 경기 데이터가 없습니다.")
             else:
-                st.success(f"🔥 총 {len(df_rec)}경기 분석 완료! 상단 경기부터 [개별 팀 종합 스카우팅 리포트] 탭에서 작성하시는 것을 추천합니다.")
-                df_rec_disp = df_rec[["경기", "추천점수", "추천태그", "홈팀(등급/점수)", "원정팀(등급/점수)", "핵심포인트"]].copy()
+                st.success(f"🔥 '라운드스캔' 시트 총 {len(df_rec)}경기 분석 완료! 상단 경기부터 [개별 팀 종합 스카우팅 리포트] 탭에서 작성하시는 것을 추천합니다.")
+                df_rec_disp = df_rec[["날짜", "리그", "경기", "추천점수", "추천태그", "홈팀(등급/점수)", "원정팀(등급/점수)", "핵심포인트"]].copy()
                 df_rec_disp.index = range(1, len(df_rec_disp) + 1)
                 st.dataframe(df_rec_disp, use_container_width=True)
 
