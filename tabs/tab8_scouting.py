@@ -18,6 +18,17 @@ from tabs.tab3_analysis import normalize_bm_dataframe
 
 LOGO_FOLDER_ID = "1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 
+INTL_LEAGUE_KEYWORDS = [
+    "챔피언스", "챔스", "유로파", "컨퍼런스", "ucl", "uel", "uecl",
+    "acl", "afc", "코파", "리베르타도레스", "수다메리카나",
+    "월드컵", "유로", "네이션스", "아시안컵", "a매치", "국제", "클럽월드컵"
+]
+
+
+def _is_international_league(league_name):
+    s = str(league_name).strip().lower()
+    return any(k in s for k in INTL_LEAGUE_KEYWORDS)
+
 
 def _to_float(val, default=0.0):
     try:
@@ -362,7 +373,7 @@ def _compute_radar_scores_for_team(df_filtered, team_name, bm_lookup):
 
 
 def _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=3):
-    """전체 팀을 1회 스캔해 파워 랭킹 데이터프레임 생성"""
+    """전체 팀을 (팀명, 리그명) 단위로 분리 스캔해 파워 랭킹 데이터프레임 생성"""
     team_map = {}
     for _, r in df_filtered.iterrows():
         hm = str(r.get("홈팀", "")).strip()
@@ -370,7 +381,7 @@ def _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=3):
         if not hm or not aw:
             continue
         sn = str(r.get("시즌", "")).strip()
-        lg = str(r.get("리그명", "")).strip()
+        lg = str(r.get("리그명", "")).strip() or "미지정"
         ndt = _norm_date(str(r.get("경기날짜", "")).strip())
 
         hg1 = _to_float(r.get("전반득점_홈"))
@@ -392,15 +403,16 @@ def _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=3):
             (aw, ag, hg, ag2, hg2, a_xg, h_xg, a_sot, h_sot, a_pos, a_odd),
         ]:
             res = "승" if gf > ga else ("무" if gf == ga else "패")
-            team_map.setdefault(tn, {"league": lg, "ms": []})
-            team_map[tn]["ms"].append({
+            key = (tn, lg)
+            team_map.setdefault(key, {"team": tn, "league": lg, "is_intl": _is_international_league(lg), "ms": []})
+            team_map[key]["ms"].append({
                 "sort_k": ndt, "gf": gf, "ga": ga, "gf_2h": gf2, "ga_2h": ga2,
                 "xg": xg, "xga": xga, "sot": sot, "opp_sot": osot,
                 "poss": pos, "res": res, "odd": odd
             })
 
     rows = []
-    for tn, info in team_map.items():
+    for _, info in team_map.items():
         ms = sorted(info["ms"], key=lambda x: x["sort_k"])
         n = len(ms)
         if n < min_matches:
@@ -438,12 +450,109 @@ def _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=3):
         r5_pts = sum(3 if m["res"] == "승" else (1 if m["res"] == "무" else 0) for m in r5)
 
         rows.append({
-            "팀명": tn, "리그": info["league"], "경기": n, "전적": f"{w}승{d}무{l}패",
-            "승률": win_pct, "종합점수": total_score, "등급": grade, "등급색": grade_color,
+            "팀명": info["team"], "리그": info["league"], "대회구분": "국제대회" if info["is_intl"] else "일반리그",
+            "경기": n, "전적": f"{w}승{d}무{l}패", "승률": win_pct,
+            "종합점수": total_score, "등급": grade, "등급색": grade_color,
             "최근5경기": r5_str, "최근5승점": r5_pts, "xGD": xgd, "ROI": roi,
             "ATK": atk, "DEF": dfn, "CTL": ctl, "FIN": fin, "MNT": mnt, "VAL": val
         })
     return pd.DataFrame(rows)
+
+
+def _analyze_round_matchups(fixture_text, df_rank):
+    """입력된 라운드 경기 목록을 분석해 리포트 작성 추천 순위와 사유를 반환"""
+    if df_rank.empty or not fixture_text.strip():
+        return pd.DataFrame()
+
+    # 팀명 룩업 (일반리그 우선, 경기수 많은 순)
+    df_sorted = df_rank.sort_values(by=["대회구분", "경기"], ascending=[True, False])
+    exact_map, norm_map = {}, {}
+    for _, r in df_sorted.iterrows():
+        tn = str(r["팀명"]).strip()
+        if tn not in exact_map:
+            exact_map[tn] = r
+        nk = _norm_team_key(tn)
+        if nk not in norm_map:
+            norm_map[nk] = r
+
+    def _find_team(raw_name):
+        t = str(raw_name).strip()
+        if t in exact_map:
+            return exact_map[t]
+        nk = _norm_team_key(t)
+        if nk in norm_map:
+            return norm_map[nk]
+        for k, v in norm_map.items():
+            if nk and (nk in k or k in nk):
+                return v
+        return None
+
+    results = []
+    for line in fixture_text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = re.split(r"\s+(?:vs|VS|Vs|v|V|대)\s+|\s*[-:]\s*", line, maxsplit=1)
+        if len(parts) < 2:
+            continue
+        h_raw, a_raw = parts[0].strip(), parts[1].strip()
+        hr, ar = _find_team(h_raw), _find_team(a_raw)
+        if hr is None or ar is None:
+            results.append({
+                "경기": f"{h_raw} vs {a_raw}", "추천점수": 0.0, "추천태그": "⚠️ 데이터 매칭 실패",
+                "홈팀(등급/점수)": f"{h_raw} (미매칭)" if hr is None else f"{hr['팀명']} ({hr['등급']}/{hr['종합점수']})",
+                "원정팀(등급/점수)": f"{a_raw} (미매칭)" if ar is None else f"{ar['팀명']} ({ar['등급']}/{ar['종합점수']})",
+                "홈팀_실제명": hr["팀명"] if hr is not None else "",
+                "원정팀_실제명": ar["팀명"] if ar is not None else "",
+                "핵심포인트": "팀명을 경기내용 시트와 동일하게 입력해 주세요."
+            })
+            continue
+
+        avg_power = (hr["종합점수"] + ar["종합점수"]) / 2.0
+        power_gap = abs(hr["종합점수"] - ar["종합점수"])
+        max_roi = max(hr["ROI"], ar["ROI"])
+        avg_atk = (hr["ATK"] + ar["ATK"]) / 2.0
+        form_sum = hr["최근5승점"] + ar["최근5승점"]
+
+        # 리포트 작성 추천도 점수 계산 (화제성 + 접전도 + 수익성 + 최근 폼)
+        rec_score = round(
+            avg_power * 0.55
+            + max(0.0, 20.0 - power_gap) * 0.8
+            + max(0.0, min(30.0, max_roi)) * 0.45
+            + (form_sum / 30.0) * 15.0,
+            1
+        )
+
+        tags = []
+        if avg_power >= 65 and power_gap <= 12:
+            tags.append("🔥 빅매치(강팀격돌)")
+        if power_gap >= 18:
+            tags.append("⚡ 전력차 뚜렷")
+        if max_roi >= 15:
+            tags.append("💰 ROI 꿀매치")
+        if avg_atk >= 68:
+            tags.append("⚽ 화력전 예고")
+        if (hr["종합점수"] < ar["종합점수"] and hr["최근5승점"] >= ar["최근5승점"] + 4) or (ar["종합점수"] < hr["종합점수"] and ar["최근5승점"] >= hr["최근5승점"] + 4):
+            tags.append("💣 이변 주의보")
+        if not tags:
+            tags.append("📊 밸런스 매치")
+
+        point_txt = f"홈 {hr['최근5경기']}(ROI {hr['ROI']:+.1f}%) vs 원정 {ar['최근5경기']}(ROI {ar['ROI']:+.1f}%)"
+        results.append({
+            "경기": f"{hr['팀명']} vs {ar['팀명']}",
+            "추천점수": rec_score,
+            "추천태그": " · ".join(tags[:2]),
+            "홈팀(등급/점수)": f"{hr['팀명']} ({hr['등급']} / {hr['종합점수']}점)",
+            "원정팀(등급/점수)": f"{ar['팀명']} ({ar['등급']} / {ar['종합점수']}점)",
+            "홈팀_실제명": hr["팀명"],
+            "원정팀_실제명": ar["팀명"],
+            "핵심포인트": point_txt
+        })
+
+    df_res = pd.DataFrame(results)
+    if not df_res.empty:
+        df_res = df_res.sort_values(by="추천점수", ascending=False).reset_index(drop=True)
+    return df_res
 
 
 def generate_naver_power_ranking_infographic(df_top, season, league, sort_label, theme_mode="dark"):
@@ -490,7 +599,7 @@ def generate_naver_power_ranking_infographic(df_top, season, league, sort_label,
                 <td bgcolor="#0f172a" style="padding: 18px 20px;">
                     <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">🏆 POWER RANKING LEADERBOARD ({season} · {league})</div>
                     <div style="font-size: 22px; font-weight: 800; color: #ffffff;">스카우팅 종합 파워 랭킹 TOP {len(df_top)}</div>
-                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">정렬 기준: {sort_label} · 6각형 종합 지수(공격·수비·주도권·결정력·멘탈·배당가치) 기반 자동 산출</div>
+                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">정렬 기준: {sort_label} · 리그별 분리 집계 · 6각형 종합 지수 기반 자동 산출</div>
                 </td>
             </tr>
         </table>
@@ -530,7 +639,6 @@ def _generate_charts_image(rpt, theme_mode="dark"):
 
     fig = plt.figure(figsize=(11.8, 4.9), dpi=170, facecolor=bg_c)
 
-    # 1. 좌측: 6각형 레이더 차트
     ax1 = fig.add_subplot(1, 2, 1, polar=True, facecolor=panel_c)
     labels = ["ATK", "DEF", "CTL", "FIN", "MNT", "VAL"]
     angles = np.linspace(0, 2 * np.pi, len(labels), endpoint=False).tolist()
@@ -563,7 +671,6 @@ def _generate_charts_image(rpt, theme_mode="dark"):
         t.set_color(txt_c)
         t.set_fontweight("bold")
 
-    # 2. 우측: 시즌 누적 승점 vs 기대승점(xPts) & 배당 수익금(ROI) 추이
     ax2 = fig.add_subplot(1, 2, 2, facecolor=panel_c)
     rounds = list(range(1, len(rpt["cum_pts"]) + 1))
     ax2.plot(rounds, rpt["cum_pts"], color=c_main, linewidth=2.8, marker="o", markersize=5, label="Actual Pts")
@@ -935,7 +1042,7 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
 
 
 def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
-    st.subheader("📋 팀 종합 스카우팅 리포트 & 전체 팀 파워 랭킹")
+    st.subheader("📋 팀 종합 스카우팅 리포트 & 파워 랭킹 · 라운드 경기 추천")
 
     df_stats = load_sheet_data("경기내용", spreadsheet_id)
     if df_stats.empty or "홈팀" not in df_stats.columns or "원정팀" not in df_stats.columns:
@@ -943,12 +1050,26 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
         return
 
     seasons = ["전체"] + sorted(df_stats["시즌"].dropna().astype(str).str.strip().unique().tolist(), reverse=True) if "시즌" in df_stats.columns else ["전체"]
-    leagues = ["전체"] + sorted(df_stats["리그명"].dropna().astype(str).str.strip().unique().tolist()) if "리그명" in df_stats.columns else ["전체"]
+    all_leagues = sorted(df_stats["리그명"].dropna().astype(str).str.strip().unique().tolist()) if "리그명" in df_stats.columns else []
 
-    c_top1, c_top2, c_top3 = st.columns([1, 1, 1])
+    c_top1, c_top2, c_top3, c_top4 = st.columns([1, 1.3, 1.1, 1.1])
     sel_season = c_top1.selectbox("📅 시즌 선택", seasons, index=0, key="scout_season")
-    sel_league = c_top2.selectbox("🏆 리그(대회) 선택", leagues, index=0, key="scout_league")
-    theme_choice = c_top3.radio(
+    sel_comp_type = c_top2.selectbox(
+        "🌍 대회 구분",
+        ["전체 (일반+국제)", "일반 리그만 (국제대회 제외)", "국제대회만 (챔스·유로파 등)"],
+        index=0,
+        key="scout_comp_type"
+    )
+
+    if sel_comp_type.startswith("일반"):
+        league_opts = ["전체"] + [lg for lg in all_leagues if not _is_international_league(lg)]
+    elif sel_comp_type.startswith("국제"):
+        league_opts = ["전체"] + [lg for lg in all_leagues if _is_international_league(lg)]
+    else:
+        league_opts = ["전체"] + all_leagues
+
+    sel_league = c_top3.selectbox("🏆 리그(대회) 선택", league_opts, index=0, key="scout_league")
+    theme_choice = c_top4.radio(
         "🎨 리포트 테마",
         ["🌙 프리미엄 다크", "☀️ 클린 라이트"],
         index=0,
@@ -960,8 +1081,13 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
     df_filtered = df_stats.copy()
     if sel_season != "전체" and "시즌" in df_filtered.columns:
         df_filtered = df_filtered[df_filtered["시즌"].astype(str).str.strip() == sel_season]
-    if sel_league != "전체" and "리그명" in df_filtered.columns:
-        df_filtered = df_filtered[df_filtered["리그명"].astype(str).str.strip() == sel_league]
+    if "리그명" in df_filtered.columns:
+        if sel_comp_type.startswith("일반"):
+            df_filtered = df_filtered[~df_filtered["리그명"].astype(str).apply(_is_international_league)]
+        elif sel_comp_type.startswith("국제"):
+            df_filtered = df_filtered[df_filtered["리그명"].astype(str).apply(_is_international_league)]
+        if sel_league != "전체":
+            df_filtered = df_filtered[df_filtered["리그명"].astype(str).str.strip() == sel_league]
 
     teams_set = set()
     teams_set.update(df_filtered["홈팀"].dropna().astype(str).str.strip().unique())
@@ -969,17 +1095,18 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
     available_teams = sorted([t for t in teams_set if t])
 
     if not available_teams:
-        st.info("💡 선택한 시즌/리그 조건에 해당하는 팀 데이터가 없습니다.")
+        st.info("💡 선택한 시즌/대회/리그 조건에 해당하는 팀 데이터가 없습니다.")
         return
 
-    sub_rank, sub_indiv = st.tabs([
+    sub_rank, sub_round, sub_indiv = st.tabs([
         "🏆 전체 팀 파워 랭킹 TOP 20",
+        "🎯 라운드 경기 리포트 추천",
         "📋 개별 팀 종합 스카우팅 리포트"
     ])
 
     # ==================== 서브 탭 1: 전체 팀 파워 랭킹 ====================
     with sub_rank:
-        st.caption("선택한 시즌·리그의 모든 팀을 6각형 종합 점수(공격·수비·주도권·결정력·멘탈·배당가치)로 자동 순위화합니다.")
+        st.caption("같은 팀이라도 리그별로 따로 집계됩니다. 상단 [대회 구분]에서 일반 리그 / 국제대회를 나눠 볼 수 있습니다.")
         r_c1, r_c2, r_c3 = st.columns([2, 1, 1])
         sort_opt = r_c1.selectbox(
             "📊 정렬 기준",
@@ -991,11 +1118,11 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
         top_k = r_c3.selectbox("표시 인원", [10, 20, 30, 50], index=1, key="scout_rank_topk")
 
         if st.button("🚀 전체 팀 파워 랭킹 산출하기", type="primary", use_container_width=True, key="btn_run_power_rank"):
-            with st.spinner("전체 팀 경기내용 및 배당 데이터를 분석해 파워 랭킹을 산출 중입니다..."):
+            with st.spinner("전체 팀을 리그별로 분리해 파워 랭킹을 산출 중입니다..."):
                 bm_lookup, _ = _build_odds_lookups_cached(spreadsheet_id, tuple(overseas_bookmakers))
                 df_rank = _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=int(min_m))
                 st.session_state["t8_power_rank_df"] = df_rank
-                st.session_state["t8_power_rank_meta"] = (sel_season, sel_league)
+                st.session_state["t8_power_rank_meta"] = (sel_season, f"{sel_comp_type} · {sel_league}")
 
         if "t8_power_rank_df" in st.session_state:
             df_rank = st.session_state["t8_power_rank_df"]
@@ -1010,7 +1137,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                     "수비력(DEF)순": ["DEF", "종합점수"],
                 }
                 df_sorted = df_rank.sort_values(by=sort_col_map[sort_opt], ascending=False).head(int(top_k)).reset_index(drop=True)
-                df_disp = df_sorted[["팀명", "리그", "등급", "종합점수", "전적", "승률", "최근5경기", "xGD", "ROI", "ATK", "DEF", "VAL"]].copy()
+                df_disp = df_sorted[["팀명", "리그", "대회구분", "등급", "종합점수", "전적", "승률", "최근5경기", "xGD", "ROI", "ATK", "DEF", "VAL"]].copy()
                 df_disp.index = range(1, len(df_disp) + 1)
                 st.dataframe(df_disp, use_container_width=True)
 
@@ -1019,7 +1146,41 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                     rank_html = generate_naver_power_ranking_infographic(df_sorted, meta_sn, meta_lg, sort_opt, theme_mode=theme_mode)
                     render_clipboard_component(rank_html, f"t8_clip_rank_{theme_mode}", height=min(980, 260 + len(df_sorted) * 38))
 
-    # ==================== 서브 탭 2: 개별 팀 스카우팅 리포트 ====================
+    # ==================== 서브 탭 2: 라운드 경기 리포트 추천 ====================
+    with sub_round:
+        st.caption("이번 라운드 경기 목록을 한 줄에 한 경기씩 입력하면, 어떤 경기를 스카우팅 리포트로 작성하면 가장 좋을지 추천 순위와 포인트를 뽑아드립니다.")
+        fixture_input = st.text_area(
+            "📝 라운드 경기 목록 입력 (예: 아스날 vs 첼시)",
+            height=150,
+            placeholder="아스날 vs 첼시\n리버풀 vs 맨체스터 시티\n레알 마드리드 - 바르셀로나",
+            key="scout_round_fixtures"
+        )
+        if st.button("🎯 리포트 작성 추천 경기 분석하기", type="primary", use_container_width=True, key="btn_run_round_rec"):
+            if not fixture_input.strip():
+                st.warning("⚠️ 분석할 경기 목록을 입력해 주세요.")
+            else:
+                with st.spinner("입력된 경기들의 양 팀 전력·최근 폼·ROI를 교차 분석 중입니다..."):
+                    bm_lookup, _ = _build_odds_lookups_cached(spreadsheet_id, tuple(overseas_bookmakers))
+                    df_rank_all = _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=1)
+                    df_rec = _analyze_round_matchups(fixture_input, df_rank_all)
+                    st.session_state["t8_round_rec_df"] = df_rec
+
+        if "t8_round_rec_df" in st.session_state:
+            df_rec = st.session_state["t8_round_rec_df"]
+            if df_rec.empty:
+                st.info("💡 인식된 경기가 없습니다. '홈팀 vs 원정팀' 형식으로 입력해 주세요.")
+            else:
+                st.success(f"🔥 총 {len(df_rec)}경기 분석 완료! 상단 경기부터 [개별 팀 종합 스카우팅 리포트] 탭에서 작성하시는 것을 추천합니다.")
+                df_rec_disp = df_rec[["경기", "추천점수", "추천태그", "홈팀(등급/점수)", "원정팀(등급/점수)", "핵심포인트"]].copy()
+                df_rec_disp.index = range(1, len(df_rec_disp) + 1)
+                st.dataframe(df_rec_disp, use_container_width=True)
+
+                valid_recs = df_rec[df_rec["홈팀_실제명"] != ""]
+                if not valid_recs.empty:
+                    top_match = valid_recs.iloc[0]
+                    st.info(f"⭐ **1순위 추천 매치:** `{top_match['경기']}` ({top_match['추천태그']}) — {top_match['핵심포인트']}")
+
+    # ==================== 서브 탭 3: 개별 팀 스카우팅 리포트 ====================
     with sub_indiv:
         c_sel1, c_sel2 = st.columns(2)
         sel_team = c_sel1.selectbox("⚽ 분석할 팀 선택", available_teams, key="scout_team")
@@ -1411,7 +1572,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                 if not tags: tags.append("#밸런스형")
 
                 rpt = {
-                    "season": sel_season, "league": sel_league, "team": sel_team,
+                    "season": sel_season, "league": f"{sel_comp_type} · {sel_league}" if sel_league == "전체" else sel_league, "team": sel_team,
                     "compare_team": compare_team, "radar_scores": radar_scores,
                     "compare_radar_scores": compare_radar_scores, "radar_avg": radar_avg,
                     "grade": grade, "grade_color": grade_color,
@@ -1454,10 +1615,10 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                     "r5_gf": r5_gf, "r5_xg": r5_xg, "r5_gf_diff": round(r5_gf - avg_gf, 2), "r5_xg_diff": round(r5_xg - avg_xg, 2),
                     "tags": tags
                 }
-                st.session_state["t8_last_rpt_v7"] = rpt
+                st.session_state["t8_last_rpt_v8"] = rpt
 
-        if "t8_last_rpt_v7" in st.session_state:
-            rpt = st.session_state["t8_last_rpt_v7"]
+        if "t8_last_rpt_v8" in st.session_state:
+            rpt = st.session_state["t8_last_rpt_v8"]
             chart_uri, chart_png = _generate_charts_image(rpt, theme_mode=theme_mode)
             rpt["chart_uri"] = chart_uri
 
@@ -1479,4 +1640,4 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
             with st.expander("📊 / 📋 [네이버 블로그/카페 전용] 팀 종합 스카우팅 리포트 인포그래픽 복사 (추천 ⭐)", expanded=True):
                 st.caption("초록색 버튼을 1번 클릭한 뒤 네이버 블로그/카페 글쓰기 창에서 Ctrl+V 하세요! (6각형 차트 + 투명 로고 + 그래프·용어 설명서 포함)")
                 ig_html = generate_naver_scouting_infographic(rpt, theme_mode=theme_mode)
-                render_clipboard_component(ig_html, f"t8_clip_scouting_v7_{theme_mode}", height=1920)
+                render_clipboard_component(ig_html, f"t8_clip_scouting_v8_{theme_mode}", height=1920)
