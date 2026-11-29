@@ -318,6 +318,31 @@ def _lookup_odds(lookup_tuple, norm_dt, sn, hm, aw):
     return by_pair.get((hm, aw))
 
 
+def _calc_6axis_from_list(ms):
+    if not ms:
+        return [50.0] * 6
+    avg_gf = float(np.mean([m["gf"] for m in ms]))
+    avg_ga = float(np.mean([m["ga"] for m in ms]))
+    avg_xg = float(np.mean([m["xg"] for m in ms]))
+    avg_xga = float(np.mean([m["xga"] for m in ms]))
+    pos_vals = [m["poss"] for m in ms if m["poss"] > 0]
+    avg_pos = float(np.mean(pos_vals)) if pos_vals else 50.0
+    sot_m = float(np.mean([m["sot"] - m["opp_sot"] for m in ms]))
+    sh_gd = float(np.mean([m["gf_2h"] - m["ga_2h"] for m in ms]))
+
+    bm_v = [m for m in ms if m["odd"] >= 1.01]
+    roi = (((sum(m["odd"] for m in bm_v if m["res"] == "승") - len(bm_v)) / len(bm_v)) * 100) if bm_v else 0.0
+    win_r = (sum(1 for m in ms if m["res"] == "승") / len(ms)) * 100
+
+    atk = _clip(22 + avg_gf * 22 + avg_xg * 16)
+    dfn = _clip(92 - avg_ga * 20 - avg_xga * 14)
+    ctl = _clip(50 + (avg_pos - 50) * 1.8 + sot_m * 4.5)
+    fin = _clip(55 + (avg_gf - avg_xg) * 45)
+    mnt = _clip(50 + sh_gd * 22 + (win_r - 40) * 0.4)
+    val = _clip(52 + roi * 0.85)
+    return [atk, dfn, ctl, fin, mnt, val]
+
+
 def _compute_radar_scores_for_team(df_filtered, team_name, bm_lookup):
     """6각형 레이더 점수 (ATK, DEF, CTL, FIN, MNT, VAL) 계산"""
     ms = []
@@ -347,33 +372,36 @@ def _compute_radar_scores_for_team(df_filtered, team_name, bm_lookup):
             "xg": xg, "xga": xga, "sot": sot, "opp_sot": opp_sot,
             "poss": poss, "res": res, "odd": odd
         })
-    if not ms:
-        return [50.0] * 6
+    return _calc_6axis_from_list(ms)
 
-    avg_gf = float(np.mean([m["gf"] for m in ms]))
-    avg_ga = float(np.mean([m["ga"] for m in ms]))
-    avg_xg = float(np.mean([m["xg"] for m in ms]))
-    avg_xga = float(np.mean([m["xga"] for m in ms]))
-    pos_vals = [m["poss"] for m in ms if m["poss"] > 0]
-    avg_pos = float(np.mean(pos_vals)) if pos_vals else 50.0
-    sot_m = float(np.mean([m["sot"] - m["opp_sot"] for m in ms]))
-    sh_gd = float(np.mean([m["gf_2h"] - m["ga_2h"] for m in ms]))
 
-    bm_v = [m for m in ms if m["odd"] >= 1.01]
-    roi = (((sum(m["odd"] for m in bm_v if m["res"] == "승") - len(bm_v)) / len(bm_v)) * 100) if bm_v else 0.0
-    win_r = (sum(1 for m in ms if m["res"] == "승") / len(ms)) * 100
-
-    atk = _clip(22 + avg_gf * 22 + avg_xg * 16)
-    dfn = _clip(92 - avg_ga * 20 - avg_xga * 14)
-    ctl = _clip(50 + (avg_pos - 50) * 1.8 + sot_m * 4.5)
-    fin = _clip(55 + (avg_gf - avg_xg) * 45)
-    mnt = _clip(50 + sh_gd * 22 + (win_r - 40) * 0.4)
-    val = _clip(52 + roi * 0.85)
-    return [atk, dfn, ctl, fin, mnt, val]
+def _compute_h2h_summary(df_all, team_a, team_b):
+    """두 팀 간 역대 맞대결(H2H) 미니 요약"""
+    if not team_a or not team_b:
+        return ""
+    h2h = []
+    for _, r in df_all.iterrows():
+        hm = str(r.get("홈팀", "")).strip()
+        aw = str(r.get("원정팀", "")).strip()
+        if (hm == team_a and aw == team_b) or (hm == team_b and aw == team_a):
+            hg = _to_float(r.get("전반득점_홈")) + _to_float(r.get("후반득점_홈"))
+            ag = _to_float(r.get("전반득점_원")) + _to_float(r.get("후반득점_원"))
+            gf = hg if hm == team_a else ag
+            ga = ag if hm == team_a else hg
+            h2h.append((gf, ga))
+    if not h2h:
+        return f"최근 맞대결 기록 없음 ({team_a} vs {team_b})"
+    n = len(h2h)
+    w = sum(1 for gf, ga in h2h if gf > ga)
+    d = sum(1 for gf, ga in h2h if gf == ga)
+    l = n - w - d
+    avg_g = round(float(np.mean([gf + ga for gf, ga in h2h])), 2)
+    ov25 = round((sum(1 for gf, ga in h2h if (gf + ga) > 2.5) / n) * 100, 1)
+    return f"최근 {n}전 {team_a} 기준 {w}승 {d}무 {l}패 · 평균 {avg_g}골 · 2.5 오버 {ov25}%"
 
 
 def _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=3):
-    """전체 팀을 (팀명, 리그명) 단위로 분리 스캔해 파워 랭킹 데이터프레임 생성"""
+    """전체 팀을 (팀명, 리그명) 단위로 분리 스캔 + 직전 경기 대비 순위 변동(▲/▼) 계산"""
     team_map = {}
     for _, r in df_filtered.iterrows():
         hm = str(r.get("홈팀", "")).strip()
@@ -412,7 +440,7 @@ def _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=3):
             })
 
     rows = []
-    for _, info in team_map.items():
+    for key, info in team_map.items():
         ms = sorted(info["ms"], key=lambda x: x["sort_k"])
         n = len(ms)
         if n < min_matches:
@@ -422,41 +450,47 @@ def _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=3):
         d = sum(1 for m in ms if m["res"] == "무")
         l = n - w - d
         win_pct = round((w / n) * 100, 1)
-        avg_gf = round(float(np.mean([m["gf"] for m in ms])), 2)
-        avg_ga = round(float(np.mean([m["ga"] for m in ms])), 2)
-        avg_xg = float(np.mean([m["xg"] for m in ms]))
-        avg_xga = float(np.mean([m["xga"] for m in ms]))
-        xgd = round(avg_xg - avg_xga, 2)
-
-        pos_vals = [m["poss"] for m in ms if m["poss"] > 0]
-        avg_pos = float(np.mean(pos_vals)) if pos_vals else 50.0
-        sot_m = float(np.mean([m["sot"] - m["opp_sot"] for m in ms]))
-        sh_gd = float(np.mean([m["gf_2h"] - m["ga_2h"] for m in ms]))
-
+        xgd = round(float(np.mean([m["xg"] - m["xga"] for m in ms])), 2)
         bm_v = [m for m in ms if m["odd"] >= 1.01]
         roi = round(((sum(m["odd"] for m in bm_v if m["res"] == "승") - len(bm_v)) / len(bm_v)) * 100, 1) if bm_v else 0.0
 
-        atk = _clip(22 + avg_gf * 22 + avg_xg * 16)
-        dfn = _clip(92 - avg_ga * 20 - avg_xga * 14)
-        ctl = _clip(50 + (avg_pos - 50) * 1.8 + sot_m * 4.5)
-        fin = _clip(55 + (avg_gf - avg_xg) * 45)
-        mnt = _clip(50 + sh_gd * 22 + (win_pct - 40) * 0.4)
-        val = _clip(52 + roi * 0.85)
-        total_score = round(float(np.mean([atk, dfn, ctl, fin, mnt, val])), 1)
+        axes = _calc_6axis_from_list(ms)
+        total_score = round(float(np.mean(axes)), 1)
         grade, grade_color = _calc_grade(total_score)
+
+        # 직전 라운드(최근 1경기 제외) 종합점수 계산
+        prev_score = round(float(np.mean(_calc_6axis_from_list(ms[:-1]))), 1) if n >= 2 else total_score
 
         r5 = ms[-5:]
         r5_str = "".join(m["res"] for m in r5)
         r5_pts = sum(3 if m["res"] == "승" else (1 if m["res"] == "무" else 0) for m in r5)
 
         rows.append({
-            "팀명": info["team"], "리그": info["league"], "대회구분": "국제대회" if info["is_intl"] else "일반리그",
+            "_key": key, "팀명": info["team"], "리그": info["league"],
+            "대회구분": "국제대회" if info["is_intl"] else "일반리그",
             "경기": n, "전적": f"{w}승{d}무{l}패", "승률": win_pct,
-            "종합점수": total_score, "등급": grade, "등급색": grade_color,
+            "종합점수": total_score, "_prev_score": prev_score,
+            "등급": grade, "등급색": grade_color,
             "최근5경기": r5_str, "최근5승점": r5_pts, "xGD": xgd, "ROI": roi,
-            "ATK": atk, "DEF": dfn, "CTL": ctl, "FIN": fin, "MNT": mnt, "VAL": val
+            "ATK": axes[0], "DEF": axes[1], "CTL": axes[2], "FIN": axes[3], "MNT": axes[4], "VAL": axes[5]
         })
-    return pd.DataFrame(rows)
+
+    df_out = pd.DataFrame(rows)
+    if not df_out.empty:
+        cur_order = df_out.sort_values(by=["종합점수", "xGD"], ascending=False)["_key"].tolist()
+        prev_order = df_out.sort_values(by=["_prev_score", "xGD"], ascending=False)["_key"].tolist()
+        cur_rank = {k: i for i, k in enumerate(cur_order, 1)}
+        prev_rank = {k: i for i, k in enumerate(prev_order, 1)}
+
+        def _fmt_delta(k):
+            diff = prev_rank[k] - cur_rank[k]
+            if diff > 0: return f"▲{diff}"
+            if diff < 0: return f"▼{abs(diff)}"
+            return "-"
+
+        df_out["변동"] = df_out["_key"].apply(_fmt_delta)
+        df_out = df_out.drop(columns=["_key", "_prev_score"])
+    return df_out
 
 
 def _load_round_scan_fixtures(spreadsheet_id):
@@ -493,11 +527,9 @@ def _load_round_scan_fixtures(spreadsheet_id):
             if not hm or not aw or hm.lower() == "nan" or aw.lower() == "nan":
                 continue
             lg = str(r.get(lg_col, "")).strip() if lg_col else ""
-            if lg.lower() == "nan":
-                lg = ""
+            if lg.lower() == "nan": lg = ""
             dt = str(r.get(dt_col, "")).strip() if dt_col else ""
-            if dt.lower() == "nan":
-                dt = ""
+            if dt.lower() == "nan": dt = ""
             key = (hm, aw, lg)
             if key not in seen:
                 seen.add(key)
@@ -512,11 +544,9 @@ def _load_round_scan_fixtures(spreadsheet_id):
                 continue
             hm, aw = parts[0].strip(), parts[1].strip()
             lg = str(r.get(lg_col, "")).strip() if lg_col else ""
-            if lg.lower() == "nan":
-                lg = ""
+            if lg.lower() == "nan": lg = ""
             dt = str(r.get(dt_col, "")).strip() if dt_col else ""
-            if dt.lower() == "nan":
-                dt = ""
+            if dt.lower() == "nan": dt = ""
             key = (hm, aw, lg)
             if hm and aw and key not in seen:
                 seen.add(key)
@@ -538,29 +568,19 @@ def _analyze_round_matchups(fixtures, df_rank):
         lg = str(r["리그"]).strip()
         nk = _norm_team_key(tn)
         lk = _norm_team_key(lg)
-        if (tn, lg) not in exact_by_lg:
-            exact_by_lg[(tn, lg)] = r
-        if (nk, lk) not in norm_by_lg:
-            norm_by_lg[(nk, lk)] = r
-        if tn not in exact_map:
-            exact_map[tn] = r
-        if nk not in norm_map:
-            norm_map[nk] = r
+        if (tn, lg) not in exact_by_lg: exact_by_lg[(tn, lg)] = r
+        if (nk, lk) not in norm_by_lg: norm_by_lg[(nk, lk)] = r
+        if tn not in exact_map: exact_map[tn] = r
+        if nk not in norm_map: norm_map[nk] = r
 
     def _find_team(raw_name, raw_lg=""):
-        t = str(raw_name).strip()
-        lg = str(raw_lg).strip()
-        nk = _norm_team_key(t)
-        lk = _norm_team_key(lg)
+        t, lg = str(raw_name).strip(), str(raw_lg).strip()
+        nk, lk = _norm_team_key(t), _norm_team_key(lg)
         if lg:
-            if (t, lg) in exact_by_lg:
-                return exact_by_lg[(t, lg)]
-            if (nk, lk) in norm_by_lg:
-                return norm_by_lg[(nk, lk)]
-        if t in exact_map:
-            return exact_map[t]
-        if nk in norm_map:
-            return norm_map[nk]
+            if (t, lg) in exact_by_lg: return exact_by_lg[(t, lg)]
+            if (nk, lk) in norm_by_lg: return norm_by_lg[(nk, lk)]
+        if t in exact_map: return exact_map[t]
+        if nk in norm_map: return norm_map[nk]
         for k, v in norm_map.items():
             if nk and (nk in k or k in nk):
                 return v
@@ -574,11 +594,8 @@ def _analyze_round_matchups(fixtures, df_rank):
 
         if hr is None or ar is None:
             results.append({
-                "날짜": dt_raw or "-",
-                "리그": lg_raw or "-",
-                "경기": f"{h_raw} vs {a_raw}",
-                "추천점수": 0.0,
-                "추천태그": "⚠️ 데이터 매칭 실패",
+                "날짜": dt_raw or "-", "리그": lg_raw or "-",
+                "경기": f"{h_raw} vs {a_raw}", "추천점수": 0.0, "추천태그": "⚠️ 데이터 매칭 실패",
                 "홈팀(등급/점수)": f"{h_raw} (미매칭)" if hr is None else f"{hr['팀명']} ({hr['등급']}/{hr['종합점수']})",
                 "원정팀(등급/점수)": f"{a_raw} (미매칭)" if ar is None else f"{ar['팀명']} ({ar['등급']}/{ar['종합점수']})",
                 "홈팀_실제명": hr["팀명"] if hr is not None else "",
@@ -602,30 +619,22 @@ def _analyze_round_matchups(fixtures, df_rank):
         )
 
         tags = []
-        if avg_power >= 65 and power_gap <= 12:
-            tags.append("🔥 빅매치(강팀격돌)")
-        if power_gap >= 18:
-            tags.append("⚡ 전력차 뚜렷")
-        if max_roi >= 15:
-            tags.append("💰 ROI 꿀매치")
-        if avg_atk >= 68:
-            tags.append("⚽ 화력전 예고")
+        if avg_power >= 65 and power_gap <= 12: tags.append("🔥 빅매치")
+        if power_gap >= 18: tags.append("⚡ 전력차 뚜렷")
+        if max_roi >= 15: tags.append("💰 ROI 꿀매치")
+        if avg_atk >= 68: tags.append("⚽ 화력전 예고")
         if (hr["종합점수"] < ar["종합점수"] and hr["최근5승점"] >= ar["최근5승점"] + 4) or (ar["종합점수"] < hr["종합점수"] and ar["최근5승점"] >= hr["최근5승점"] + 4):
             tags.append("💣 이변 주의보")
-        if not tags:
-            tags.append("📊 밸런스 매치")
+        if not tags: tags.append("📊 밸런스 매치")
 
         point_txt = f"홈 {hr['최근5경기']}(ROI {hr['ROI']:+.1f}%) vs 원정 {ar['최근5경기']}(ROI {ar['ROI']:+.1f}%)"
         results.append({
-            "날짜": dt_raw or "-",
-            "리그": lg_raw or hr["리그"],
-            "경기": f"{hr['팀명']} vs {ar['팀명']}",
-            "추천점수": rec_score,
+            "날짜": dt_raw or "-", "리그": lg_raw or hr["리그"],
+            "경기": f"{hr['팀명']} vs {ar['팀명']}", "추천점수": rec_score,
             "추천태그": " · ".join(tags[:2]),
-            "홈팀(등급/점수)": f"{hr['팀명']} ({hr['등급']} / {hr['종합점수']}점)",
-            "원정팀(등급/점수)": f"{ar['팀명']} ({ar['등급']} / {ar['종합점수']}점)",
-            "홈팀_실제명": hr["팀명"],
-            "원정팀_실제명": ar["팀명"],
+            "홈팀(등급/점수)": f"{hr['팀명']} ({hr['등급']}/{hr['종합점수']})",
+            "원정팀(등급/점수)": f"{ar['팀명']} ({ar['등급']}/{ar['종합점수']})",
+            "홈팀_실제명": hr["팀명"], "원정팀_실제명": ar["팀명"],
             "핵심포인트": point_txt
         })
 
@@ -636,7 +645,7 @@ def _analyze_round_matchups(fixtures, df_rank):
 
 
 def generate_naver_power_ranking_infographic(df_top, season, league, sort_label, theme_mode="dark"):
-    """네이버 블로그/카페용 전체 팀 파워 랭킹 TOP N 인포그래픽 HTML"""
+    """네이버 블로그/카페용 전체 팀 파워 랭킹 TOP N 인포그래픽 HTML (순위 변동 포함)"""
     is_dark = (theme_mode == "dark")
     p = {
         "wrap_bg": "#0b1120" if is_dark else "#ffffff",
@@ -659,16 +668,19 @@ def generate_naver_power_ranking_infographic(df_top, season, league, sort_label,
         roi_fg = p["c_green"] if r["ROI"] >= 0 else p["c_red"]
         xgd_fg = p["c_blue"] if r["xGD"] >= 0 else p["c_red"]
         medal = "🥇" if rank_i == 1 else ("🥈" if rank_i == 2 else ("🥉" if rank_i == 3 else f"{rank_i}"))
+        delta_s = str(r.get("변동", "-"))
+        delta_fg = p["c_green"] if delta_s.startswith("▲") else (p["c_red"] if delta_s.startswith("▼") else "#94a3b8")
         rows_html += f"""
         <tr>
-            <td bgcolor="{bg}" style="padding: 9px 6px; font-size: 13px; font-weight: 800; color: {p['txt_main']}; text-align: center; border-bottom: 1px solid {p['bd']};">{medal}</td>
+            <td bgcolor="{bg}" style="padding: 9px 5px; font-size: 13px; font-weight: 800; color: {p['txt_main']}; text-align: center; border-bottom: 1px solid {p['bd']};">{medal}</td>
+            <td bgcolor="{bg}" style="padding: 9px 5px; font-size: 12px; font-weight: 800; color: {delta_fg}; text-align: center; border-bottom: 1px solid {p['bd']};">{delta_s}</td>
             <td bgcolor="{bg}" style="padding: 9px 8px; font-size: 13px; font-weight: 800; color: {p['txt_main']}; text-align: left; border-bottom: 1px solid {p['bd']};">{r['팀명']} <span style="font-size: 11px; font-weight: 600; color: #94a3b8;">({r['리그']})</span></td>
-            <td bgcolor="{bg}" style="padding: 9px 6px; font-size: 13px; text-align: center; border-bottom: 1px solid {p['bd']};"><span style="background-color: {r['등급색']}; color: #0f172a; font-weight: 900; padding: 2px 7px; border-radius: 5px; font-size: 12px;">{r['등급']}</span></td>
-            <td bgcolor="{bg}" style="padding: 9px 6px; font-size: 14px; font-weight: 800; color: {p['c_blue']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['종합점수']}</td>
-            <td bgcolor="{bg}" style="padding: 9px 6px; font-size: 12px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['전적']} ({r['승률']}%)</td>
-            <td bgcolor="{bg}" style="padding: 9px 6px; font-size: 12px; font-weight: 700; color: {p['txt_main']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['최근5경기']}</td>
-            <td bgcolor="{bg}" style="padding: 9px 6px; font-size: 13px; font-weight: 700; color: {xgd_fg}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['xGD']:+.2f}</td>
-            <td bgcolor="{bg}" style="padding: 9px 6px; font-size: 13px; font-weight: 800; color: {roi_fg}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['ROI']:+.1f}%</td>
+            <td bgcolor="{bg}" style="padding: 9px 5px; font-size: 13px; text-align: center; border-bottom: 1px solid {p['bd']};"><span style="background-color: {r['등급색']}; color: #0f172a; font-weight: 900; padding: 2px 7px; border-radius: 5px; font-size: 12px;">{r['등급']}</span></td>
+            <td bgcolor="{bg}" style="padding: 9px 5px; font-size: 14px; font-weight: 800; color: {p['c_blue']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['종합점수']}</td>
+            <td bgcolor="{bg}" style="padding: 9px 5px; font-size: 12px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['전적']} ({r['승률']}%)</td>
+            <td bgcolor="{bg}" style="padding: 9px 5px; font-size: 12px; font-weight: 700; color: {p['txt_main']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['최근5경기']}</td>
+            <td bgcolor="{bg}" style="padding: 9px 5px; font-size: 13px; font-weight: 700; color: {xgd_fg}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['xGD']:+.2f}</td>
+            <td bgcolor="{bg}" style="padding: 9px 5px; font-size: 13px; font-weight: 800; color: {roi_fg}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['ROI']:+.1f}%</td>
         </tr>
         """
 
@@ -679,20 +691,76 @@ def generate_naver_power_ranking_infographic(df_top, season, league, sort_label,
                 <td bgcolor="#0f172a" style="padding: 18px 20px;">
                     <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">🏆 POWER RANKING LEADERBOARD ({season} · {league})</div>
                     <div style="font-size: 22px; font-weight: 800; color: #ffffff;">스카우팅 종합 파워 랭킹 TOP {len(df_top)}</div>
-                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">정렬 기준: {sort_label} · 리그별 분리 집계 · 6각형 종합 지수 기반 자동 산출</div>
+                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">정렬 기준: {sort_label} · 리그별 분리 집계 · 직전 라운드 대비 순위 변동(▲/▼) 반영</div>
+                </td>
+            </tr>
+        </table>
+        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
+            <tr>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">순위</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">변동</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 8px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: left;">팀명 (리그)</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">등급</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">종합점수</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">전적 (승률)</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">최근 5경기</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">xGD</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">승 ROI</th>
+            </tr>
+            {rows_html}
+        </table>
+    </div>
+    """
+
+
+def generate_naver_round_rec_infographic(df_rec, theme_mode="dark"):
+    """네이버 블로그/카페용 이번 라운드 주목할 추천 매치 TOP 카드"""
+    is_dark = (theme_mode == "dark")
+    p = {
+        "wrap_bg": "#0b1120" if is_dark else "#ffffff",
+        "wrap_bd": "#334155" if is_dark else "#1e293b",
+        "tbl_hdr_bg": "#1e293b" if is_dark else "#e2e8f0",
+        "tbl_hdr_fg": "#38bdf8" if is_dark else "#1e293b",
+        "row_bg1": "#111827" if is_dark else "#ffffff",
+        "row_bg2": "#172033" if is_dark else "#f8fafc",
+        "bd": "#334155" if is_dark else "#e2e8f0",
+        "txt_main": "#f8fafc" if is_dark else "#0f172a",
+        "txt_body": "#cbd5e1" if is_dark else "#334155",
+        "c_blue": "#38bdf8" if is_dark else "#1d4ed8",
+        "c_gold": "#fbbf24" if is_dark else "#d97706",
+    }
+
+    rows_html = ""
+    for i, (_, r) in enumerate(df_rec.head(10).iterrows(), 1):
+        bg = p["row_bg1"] if i % 2 == 1 else p["row_bg2"]
+        rows_html += f"""
+        <tr>
+            <td bgcolor="{bg}" style="padding: 10px 6px; font-size: 13px; font-weight: 800; color: {p['c_gold']}; text-align: center; border-bottom: 1px solid {p['bd']};">{i}</td>
+            <td bgcolor="{bg}" style="padding: 10px 6px; font-size: 12px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['리그']}</td>
+            <td bgcolor="{bg}" style="padding: 10px 8px; font-size: 13px; font-weight: 800; color: {p['txt_main']}; text-align: left; border-bottom: 1px solid {p['bd']};">{r['경기']}</td>
+            <td bgcolor="{bg}" style="padding: 10px 6px; font-size: 12px; font-weight: 800; color: {p['c_blue']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['추천태그']}</td>
+            <td bgcolor="{bg}" style="padding: 10px 8px; font-size: 12px; color: {p['txt_body']}; text-align: left; border-bottom: 1px solid {p['bd']};">{r['핵심포인트']}</td>
+        </tr>
+        """
+
+    return f"""
+    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']}; border-radius: 12px; overflow: hidden;">
+        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: #0f172a; color: #ffffff;">
+            <tr>
+                <td bgcolor="#0f172a" style="padding: 18px 20px;">
+                    <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">🎯 ROUND MATCHUP SPOTLIGHT</div>
+                    <div style="font-size: 22px; font-weight: 800; color: #ffffff;">이번 라운드 주목할 빅매치 &amp; 추천 경기 TOP {min(10, len(df_rec))}</div>
+                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">양 팀 6각형 종합 지수 · 최근 5경기 폼 · 배당 ROI 교차 분석 기반 자동 선별</div>
                 </td>
             </tr>
         </table>
         <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
             <tr>
                 <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">순위</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 8px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: left;">팀명 (리그)</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">등급</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">종합점수</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">전적 (승률)</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">최근 5경기</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">xGD</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">승 ROI</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">리그</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 8px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: left;">대진 (홈 vs 원정)</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">관전 포인트</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 8px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: left;">최근 흐름 &amp; ROI</th>
             </tr>
             {rows_html}
         </table>
@@ -701,7 +769,7 @@ def generate_naver_power_ranking_infographic(df_top, season, league, sort_label,
 
 
 def _generate_charts_image(rpt, theme_mode="dark"):
-    """6각형 레이더 차트 + 누적 승점(xPts) & ROI 추이 그래프 (대형 폰트·고해상도 가독성 강화)"""
+    """좌측: 6각형 레이더 차트 / 우측: 최근 10경기 xGD 네온 에어리어 웨이브"""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -715,10 +783,11 @@ def _generate_charts_image(rpt, theme_mode="dark"):
     c_main = "#38bdf8" if is_dark else "#2563eb"
     c_opp = "#fb7185" if is_dark else "#e11d48"
     c_gold = "#fbbf24" if is_dark else "#d97706"
-    c_green = "#34d399" if is_dark else "#059669"
+    c_mint = "#34d399" if is_dark else "#059669"
 
     fig = plt.figure(figsize=(11.8, 4.9), dpi=170, facecolor=bg_c)
 
+    # 1. 좌측: 6각형 레이더 차트
     ax1 = fig.add_subplot(1, 2, 1, polar=True, facecolor=panel_c)
     labels = ["ATK", "DEF", "CTL", "FIN", "MNT", "VAL"]
     angles = np.linspace(0, 2 * np.pi, len(labels), endpoint=False).tolist()
@@ -751,33 +820,57 @@ def _generate_charts_image(rpt, theme_mode="dark"):
         t.set_color(txt_c)
         t.set_fontweight("bold")
 
+    # 2. 우측: 최근 10경기 xGD 네온 에어리어 웨이브
     ax2 = fig.add_subplot(1, 2, 2, facecolor=panel_c)
-    rounds = list(range(1, len(rpt["cum_pts"]) + 1))
-    ax2.plot(rounds, rpt["cum_pts"], color=c_main, linewidth=2.8, marker="o", markersize=5, label="Actual Pts")
-    ax2.plot(rounds, rpt["cum_xpts"], color=c_gold, linewidth=2.4, linestyle="--", label="Expected xPts")
-    ax2.fill_between(rounds, rpt["cum_pts"], rpt["cum_xpts"], color=c_main, alpha=0.10)
+    xgd_vals = rpt.get("recent10_xgd", [0.0])
+    res_list = rpt.get("recent10_res", ["무"])
+    n_pts = len(xgd_vals)
+    x_raw = np.arange(1, n_pts + 1, dtype=float)
+    y_raw = np.array(xgd_vals, dtype=float)
 
-    ax2.set_xlabel("Match Round (#)", color=sub_c, fontsize=10.5, fontweight="bold")
-    ax2.set_ylabel("Cumulative Points", color=c_main, fontsize=10.5, fontweight="bold")
-    ax2.tick_params(axis="x", colors=sub_c, labelsize=10)
-    ax2.tick_params(axis="y", colors=c_main, labelsize=10)
-    ax2.grid(color=grid_c, linestyle="--", linewidth=0.7, alpha=0.65)
+    # 코사인 보간으로 부드러운 웨이브 곡선 생성 (외부 라이브러리 불필요)
+    if n_pts >= 2:
+        xs_list, ys_list = [], []
+        steps = 24
+        for i in range(n_pts - 1):
+            t = np.linspace(0, 1, steps, endpoint=(i == n_pts - 2))
+            mu = (1 - np.cos(t * np.pi)) / 2.0
+            xs_list.append(x_raw[i] + t * (x_raw[i + 1] - x_raw[i]))
+            ys_list.append(y_raw[i] * (1 - mu) + y_raw[i + 1] * mu)
+        x_sm = np.concatenate(xs_list)
+        y_sm = np.concatenate(ys_list)
+    else:
+        x_sm, y_sm = x_raw, y_raw
+
+    ax2.axhline(0, color=sub_c, linewidth=1.2, linestyle="--", alpha=0.8)
+    ax2.plot(x_sm, y_sm, color=txt_c, linewidth=2.2, alpha=0.85, zorder=3)
+    ax2.fill_between(x_sm, y_sm, 0, where=(y_sm >= 0), interpolate=True, color=c_mint, alpha=0.35, zorder=2)
+    ax2.fill_between(x_sm, y_sm, 0, where=(y_sm < 0), interpolate=True, color=c_opp, alpha=0.35, zorder=2)
+
+    # 각 경기 실제 승/무/패 색상 점 + 수치 라벨
+    y_span = max(1.2, float(np.max(np.abs(y_raw))) * 1.35)
+    ax2.set_ylim(-y_span, y_span)
+    for xi, yi, r_ch in zip(x_raw, y_raw, res_list):
+        dot_c = c_main if r_ch == "승" else (c_gold if r_ch == "무" else c_opp)
+        ax2.scatter([xi], [yi], color=dot_c, edgecolor=bg_c, linewidth=1.6, s=75, zorder=5)
+        offset = y_span * 0.11 if yi >= 0 else -y_span * 0.16
+        ax2.text(xi, yi + offset, f"{yi:+.1f}", color=txt_c, fontsize=8.8, fontweight="bold", ha="center", va="center", zorder=6)
+
+    ax2.set_xticks(x_raw)
+    ax2.set_xticklabels([f"M{int(i)}" for i in x_raw], color=sub_c, fontsize=9.5, fontweight="bold")
+    ax2.set_ylabel("xGD (xG - xGA)", color=sub_c, fontsize=10.5, fontweight="bold")
+    ax2.tick_params(axis="y", colors=sub_c, labelsize=9.5)
+    ax2.grid(color=grid_c, linestyle="--", linewidth=0.6, alpha=0.55)
     for sp in ax2.spines.values():
         sp.set_color(grid_c)
 
-    ax2_r = ax2.twinx()
-    ax2_r.plot(rounds, rpt["cum_roi_units"], color=c_green, linewidth=2.2, alpha=0.9, label="ROI Profit (u)")
-    ax2_r.axhline(0, color=sub_c, linewidth=1.0, linestyle=":")
-    ax2_r.set_ylabel("Betting Profit (Units)", color=c_green, fontsize=10.5, fontweight="bold")
-    ax2_r.tick_params(axis="y", colors=c_green, labelsize=10)
-    for sp in ax2_r.spines.values():
-        sp.set_color(grid_c)
+    ax2.set_title(f"LAST {n_pts} MATCHES MOMENTUM (xGD WAVE)", color=c_gold, fontsize=12.5, fontweight="bold", pad=12)
 
-    ax2.set_title("SEASON TREND: PTS vs xPTS & ROI", color=c_gold, fontsize=12.5, fontweight="bold", pad=12)
-
-    lines1, labels1 = ax2.get_legend_handles_labels()
-    lines2, labels2 = ax2_r.get_legend_handles_labels()
-    leg2 = ax2.legend(lines1 + lines2, labels1 + labels2, loc="upper left", frameon=True, facecolor=panel_c, edgecolor=grid_c, fontsize=9.5)
+    # 범례 (W / D / L 점 색상 안내)
+    ax2.scatter([], [], color=c_main, s=55, label="Win")
+    ax2.scatter([], [], color=c_gold, s=55, label="Draw")
+    ax2.scatter([], [], color=c_opp, s=55, label="Loss")
+    leg2 = ax2.legend(loc="upper left", ncol=3, frameon=True, facecolor=panel_c, edgecolor=grid_c, fontsize=9)
     for t in leg2.get_texts():
         t.set_color(txt_c)
         t.set_fontweight("bold")
@@ -792,6 +885,44 @@ def _generate_charts_image(rpt, theme_mode="dark"):
 
 
 # ==================== PART 1 끝 (엔터 1번 후 PART 2 붙여넣기) ====================
+def _build_3line_summary(rpt):
+    """스카우팅 핵심 지표 기반 3줄 자동 총평 생성"""
+    lines = []
+    # 1줄: 성적 & 홈/원정 성향
+    if rpt["h_n"] >= 2 and rpt["a_n"] >= 2:
+        if rpt["h_ppg"] - rpt["a_ppg"] >= 0.8:
+            ha_txt = f"홈 경기당 승점 {rpt['h_ppg']}점 vs 원정 {rpt['a_ppg']}점으로 뚜렷한 안방 강세"
+        elif rpt["a_ppg"] - rpt["h_ppg"] >= 0.8:
+            ha_txt = f"원정 경기당 승점 {rpt['a_ppg']}점 vs 홈 {rpt['h_ppg']}점으로 원정 강세"
+        else:
+            ha_txt = f"홈({rpt['h_ppg']}점)·원정({rpt['a_ppg']}점) 기복이 적은 균형 잡힌 흐름"
+    else:
+        ha_txt = f"시즌 승률 {rpt['win_pct']}%({rpt['w']}승 {rpt['d']}무 {rpt['l']}패)"
+    lines.append(f"① <b>전력·흐름:</b> 종합 <b>{rpt['grade']}등급({rpt['radar_avg']}점)</b> · {ha_txt}이며, {rpt['streak_text']}입니다.")
+
+    # 2줄: xPts 거품/반등 & 공수 퀄리티
+    if rpt["pts_diff"] >= 2.5:
+        xp_txt = f"실제 승점이 기대승점(xPts)보다 {rpt['pts_diff']:+.1f}점 높아 <b>단기 거품 주의</b> 구간"
+    elif rpt["pts_diff"] <= -2.5:
+        xp_txt = f"경기 내용(xPts) 대비 승점이 {rpt['pts_diff']:+.1f}점 낮아 <b>불운·반등 기대</b> 구간"
+    else:
+        xp_txt = f"승점({rpt['pts']})과 기대승점({rpt['xpts']})이 일치해 <b>경기력 그대로 성적</b>이 나오는 중"
+    lines.append(f"② <b>내용·효율:</b> {xp_txt}이며, 평균 xGD는 <b>{rpt['xgd']:+.2f}</b>(키퍼 선방률 {rpt['gk_save_pct']}%)입니다.")
+
+    # 3줄: 베팅 DNA (ROI & 언오버)
+    if rpt["roi_pct"] >= 10:
+        roi_txt = f"승 배당 ROI <b>{rpt['roi_pct']:+.1f}%</b>로 수익성이 뛰어난 효자 팀"
+    elif rpt["roi_pct"] <= -10:
+        roi_txt = f"승 배당 ROI <b>{rpt['roi_pct']:+.1f}%</b>로 배당 거품 주의 필요"
+    else:
+        roi_txt = f"승 배당 ROI <b>{rpt['roi_pct']:+.1f}%</b>(정배 승률 {rpt['fav_win_pct']}%)"
+    ou_bias = f"{rpt['sel_ou']} 오버 성향({rpt['sel_ov_pct']}%)" if rpt["sel_ov_pct"] >= 58 else (
+        f"{rpt['sel_ou']} 언더 성향({rpt['sel_un_pct']}%)" if rpt["sel_un_pct"] >= 58 else f"{rpt['sel_ou']} 언오버 균형({rpt['sel_ov_pct']}%)"
+    )
+    lines.append(f"③ <b>베팅 DNA:</b> {roi_txt}이며, 득점 패턴은 <b>{ou_bias}</b> · BTTS {rpt['btts_pct']}%입니다.")
+    return lines
+
+
 def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
     is_dark = (theme_mode == "dark")
 
@@ -887,6 +1018,19 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
     compare_note = f" (🔵 {rpt['team']} vs 🔴 {rpt['compare_team']})" if rpt.get("compare_team") else f" (🔵 {rpt['team']} vs ⚪ 리그 평균 50점)"
     radar_vals_txt = f"ATK(공격) {rpt['radar_scores'][0]} · DEF(수비) {rpt['radar_scores'][1]} · CTL(주도) {rpt['radar_scores'][2]} · FIN(결정) {rpt['radar_scores'][3]} · MNT(멘탈) {rpt['radar_scores'][4]} · VAL(가치) {rpt['radar_scores'][5]}"
 
+    summary_lines = _build_3line_summary(rpt)
+    summary_html = "<br>".join(summary_lines)
+
+    h2h_row_html = ""
+    if rpt.get("h2h_summary"):
+        h2h_row_html = f"""
+            <tr>
+                <td bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 9px 16px; font-size: 13px; color: {p['c_gold']}; font-weight: 700; border-bottom: 1px solid {p['bd_strong']};">
+                    ⚔️ 맞대결(H2H) 미니 요약: <span style="color: {p['txt_main']};">{rpt['h2h_summary']}</span>
+                </td>
+            </tr>
+        """
+
     html = f"""
     <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']}; border-radius: 12px; overflow: hidden;">
         <!-- 상단 배너 -->
@@ -950,28 +1094,38 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
             </tr>
         </table>
 
-        <!-- 시각화 차트 섹션 (6각형 레이더 + 누적 추이 + 쉬운 해설) -->
+        <!-- 스카우팅 3줄 핵심 총평 -->
+        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
+            <tr>
+                <td bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 12px 18px; font-size: 13.5px; color: {p['txt_body']}; line-height: 1.85; border-bottom: 1px solid {p['bd_strong']};">
+                    <div style="font-size: 12.5px; font-weight: 800; color: {p['c_gold']}; margin-bottom: 4px;">✍️ 스카우팅 3줄 핵심 총평</div>
+                    {summary_html}
+                </td>
+            </tr>
+        </table>
+
+        <!-- 시각화 차트 섹션 (6각형 레이더 + 네온 xGD 웨이브 + H2H) -->
         <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
             <tr>
                 <th bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
-                    ⬡ 6각형 전력 레이더 &amp; 시즌 누적 추이 그래프{compare_note}
+                    ⬡ 6각형 전력 레이더 &amp; 최근 경기력 모멘텀 (xGD 웨이브){compare_note}
                 </th>
             </tr>
             <tr>
                 <td bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 14px 12px 10px 12px; text-align: center;">
-                    <img src="{chart_uri}" alt="Scouting Radar and Trend Chart" style="width: 100%; max-width: 780px; height: auto; border-radius: 8px; border: 1px solid {p['bd']};" />
+                    <img src="{chart_uri}" alt="Scouting Radar and Momentum Wave" style="width: 100%; max-width: 780px; height: auto; border-radius: 8px; border: 1px solid {p['bd']};" />
                 </td>
             </tr>
             <tr>
                 <td bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 10px 16px; font-size: 12.5px; color: {p['txt_body']}; line-height: 1.75; border-top: 1px solid {p['bd']}; border-bottom: 1px solid {p['bd_strong']};">
                     <b style="color: {p['txt_main']};">📌 좌측 6각형 세부 점수:</b> {radar_vals_txt}<br>
-                    <b style="color: {p['txt_main']};">📈 우측 추이 그래프 보는 법:</b>
-                    <b style="color: {p['c_blue']};">파란 실선(Actual Pts)</b>은 실제 쌓은 승점,
-                    <b style="color: {p['c_gold']};">노란 점선(Expected xPts)</b>은 경기 내용(xG) 기준 원래 얻었어야 할 기대 승점입니다.
-                    (파란선이 위면 <b style="color: {p['txt_main']};">운·결정력 우세</b>, 아래면 <b style="color: {p['txt_main']};">불운·반등 가능성</b>)
-                    &nbsp;|&nbsp; <b style="color: {p['c_green']};">초록 실선(ROI Profit)</b>은 매 경기 1단위씩 이 팀 승리에 베팅했을 때의 누적 수익금 흐름(0점선 위면 흑자)입니다.
+                    <b style="color: {p['txt_main']};">🌊 우측 xGD 모멘텀 웨이브 보는 법:</b>
+                    최근 10경기의 기대득실차(xG-xGA) 흐름입니다.
+                    <b style="color: {p['c_green']};">0선 위(민트 영역)</b>는 경기 내용에서 상대를 압도한 경기,
+                    <b style="color: {p['c_red']};">0선 아래(레드 영역)</b>는 밀린 경기이며, 꼭짓점 색상(<b style="color: {p['c_blue']};">파랑=승</b> · <b style="color: {p['c_gold']};">노랑=무</b> · <b style="color: {p['c_red']};">빨강=패</b>)으로 실제 결과를 함께 확인할 수 있습니다.
                 </td>
             </tr>
+            {h2h_row_html}
         </table>
 
         <!-- 섹션 1: 홈 vs 원정 정밀 비교표 -->
@@ -1112,7 +1266,7 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
                     <b style="color: {p['txt_main']};">⑤ 배트맨 경계 구간 vs 가치 구간:</b> 환급률 차이를 보정했을 때, <b>경계 구간</b>은 배트맨이 해외보다 배당을 유독 짜게 깎아 승리를 경계한 경기이며, <b>가치 구간</b>은 반대로 배당을 후하게 준 경기입니다.<br>
                     <b style="color: {p['txt_main']};">⑥ 해외 8개사 일치도 &amp; 초정배(≤1.5) 함정:</b> 해외 8개사의 배당 편차가 작으면 <b>의견일치</b>, 크면 <b>의견분분</b>입니다. <b>초정배 함정</b>은 1.50 이하 저배당을 받고도 비기거나 진 비율입니다.<br>
                     <b style="color: {p['txt_main']};">⑦ 6각형 레이더 약어:</b> <b>ATK</b>(공격력) · <b>DEF</b>(수비력) · <b>CTL</b>(주도권) · <b>FIN</b>(결정력) · <b>MNT</b>(후반 뒷심/멘탈) · <b>VAL</b>(배당가치)를 0~100점으로 환산했습니다.<br>
-                    <b style="color: {p['txt_main']};">⑧ 우측 시즌 추이 그래프 (PTS vs xPTS &amp; ROI):</b> 가로축은 경기 수(1R~현재), 왼쪽 세로축은 누적 승점(파란 실선=실제, 노란 점선=기대), 오른쪽 세로축은 1단위 베팅 시 누적 수익금(초록 실선)입니다.
+                    <b style="color: {p['txt_main']};">⑧ 우측 xGD 모멘텀 웨이브:</b> 최근 10경기의 기대득실차(xG-xGA) 파동입니다. 0선 위(민트)면 경기력 우세, 아래(레드)면 열세를 뜻하며, 점 색상은 실제 승(파랑)·무(노랑)·패(빨강)입니다.
                 </td>
             </tr>
         </table>
@@ -1178,6 +1332,20 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
         st.info("💡 선택한 시즌/대회/리그 조건에 해당하는 팀 데이터가 없습니다.")
         return
 
+    # 원클릭 추천 경기 세팅 반영 (위젯 생성 전 안전하게 상태 반영)
+    if "t8_pending_jump" in st.session_state:
+        j_hm, j_aw = st.session_state.pop("t8_pending_jump")
+        if j_hm in available_teams:
+            st.session_state["scout_team"] = j_hm
+            if j_aw in available_teams and j_aw != j_hm:
+                st.session_state["scout_compare_team"] = j_aw
+            else:
+                st.session_state["scout_compare_team"] = "선택 안 함 (리그 평균 비교)"
+            st.session_state["t8_jump_notice"] = f"✅ [{j_hm} vs {j_aw}]가 [📋 개별 팀 종합 스카우팅 리포트] 탭에 자동 세팅되었습니다! 탭을 눌러 바로 생성하세요."
+
+    if "t8_jump_notice" in st.session_state:
+        st.success(st.session_state.pop("t8_jump_notice"))
+
     sub_rank, sub_round, sub_indiv = st.tabs([
         "🏆 전체 팀 파워 랭킹 TOP 20",
         "🎯 라운드스캔 경기 추천",
@@ -1186,7 +1354,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
 
     # ==================== 서브 탭 1: 전체 팀 파워 랭킹 ====================
     with sub_rank:
-        st.caption("같은 팀이라도 리그별로 따로 집계됩니다. 상단 [대회 구분]에서 일반 리그 / 국제대회를 나눠 볼 수 있습니다.")
+        st.caption("같은 팀이라도 리그별로 따로 집계되며, 직전 라운드 대비 순위 변동(▲/▼)이 자동 표시됩니다.")
         r_c1, r_c2, r_c3 = st.columns([2, 1, 1])
         sort_opt = r_c1.selectbox(
             "📊 정렬 기준",
@@ -1198,7 +1366,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
         top_k = r_c3.selectbox("표시 인원", [10, 20, 30, 50], index=1, key="scout_rank_topk")
 
         if st.button("🚀 전체 팀 파워 랭킹 산출하기", type="primary", use_container_width=True, key="btn_run_power_rank"):
-            with st.spinner("전체 팀을 리그별로 분리해 파워 랭킹을 산출 중입니다..."):
+            with st.spinner("전체 팀을 리그별로 분리해 파워 랭킹과 순위 변동을 산출 중입니다..."):
                 bm_lookup, _ = _build_odds_lookups_cached(spreadsheet_id, tuple(overseas_bookmakers))
                 df_rank = _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=int(min_m))
                 st.session_state["t8_power_rank_df"] = df_rank
@@ -1217,7 +1385,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                     "수비력(DEF)순": ["DEF", "종합점수"],
                 }
                 df_sorted = df_rank.sort_values(by=sort_col_map[sort_opt], ascending=False).head(int(top_k)).reset_index(drop=True)
-                df_disp = df_sorted[["팀명", "리그", "대회구분", "등급", "종합점수", "전적", "승률", "최근5경기", "xGD", "ROI", "ATK", "DEF", "VAL"]].copy()
+                df_disp = df_sorted[["변동", "팀명", "리그", "대회구분", "등급", "종합점수", "전적", "승률", "최근5경기", "xGD", "ROI", "ATK", "DEF", "VAL"]].copy()
                 df_disp.index = range(1, len(df_disp) + 1)
                 st.dataframe(df_disp, use_container_width=True)
 
@@ -1228,7 +1396,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
 
     # ==================== 서브 탭 2: 라운드스캔 경기 자동 추천 ====================
     with sub_round:
-        st.caption("구글 시트의 '라운드스캔' 탭에 등록된 당일 경기들을 자동으로 불러와, 리포트로 작성하면 가장 반응이 좋을 경기 순위와 포인트를 추천합니다.")
+        st.caption("구글 시트의 '라운드스캔' 탭에 등록된 당일 경기들을 자동으로 불러와 추천 순위를 뽑아줍니다.")
         if st.button("🎯 '라운드스캔' 시트 경기 자동 불러오기 & 추천 분석", type="primary", use_container_width=True, key="btn_run_round_rec"):
             with st.spinner("'라운드스캔' 시트의 경기 목록과 양 팀 전력·최근 폼·ROI를 교차 분석 중입니다..."):
                 fixtures, rs_cols = _load_round_scan_fixtures(spreadsheet_id)
@@ -1246,22 +1414,32 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
             if df_rec.empty:
                 st.info("💡 분석할 경기 데이터가 없습니다.")
             else:
-                st.success(f"🔥 '라운드스캔' 시트 총 {len(df_rec)}경기 분석 완료! 상단 경기부터 [개별 팀 종합 스카우팅 리포트] 탭에서 작성하시는 것을 추천합니다.")
                 df_rec_disp = df_rec[["날짜", "리그", "경기", "추천점수", "추천태그", "홈팀(등급/점수)", "원정팀(등급/점수)", "핵심포인트"]].copy()
                 df_rec_disp.index = range(1, len(df_rec_disp) + 1)
                 st.dataframe(df_rec_disp, use_container_width=True)
 
-                valid_recs = df_rec[df_rec["홈팀_실제명"] != ""]
+                valid_recs = df_rec[df_rec["홈팀_실제명"] != ""].reset_index(drop=True)
                 if not valid_recs.empty:
-                    top_match = valid_recs.iloc[0]
-                    st.info(f"⭐ **1순위 추천 매치:** `{top_match['경기']}` ({top_match['추천태그']}) — {top_match['핵심포인트']}")
+                    j_c1, j_c2 = st.columns([2.2, 1])
+                    jump_labels = [f"{i+1}위 | {r['경기']} ({r['추천태그']})" for i, r in valid_recs.iterrows()]
+                    sel_jump_idx = j_c1.selectbox("⚡ 개별 리포트로 바로 세팅할 추천 경기 선택", range(len(jump_labels)), format_func=lambda i: jump_labels[i], key="scout_jump_sel")
+                    if j_c2.button("🚀 선택한 경기 리포트 세팅", use_container_width=True, key="btn_jump_to_indiv"):
+                        row_j = valid_recs.iloc[sel_jump_idx]
+                        st.session_state["t8_pending_jump"] = (row_j["홈팀_실제명"], row_j["원정팀_실제명"])
+                        st.rerun()
+
+                with st.expander("📋 [네이버 블로그/카페 전용] 이번 라운드 추천 빅매치 TOP 표 복사", expanded=False):
+                    rec_html = generate_naver_round_rec_infographic(df_rec, theme_mode=theme_mode)
+                    render_clipboard_component(rec_html, f"t8_clip_rec_{theme_mode}", height=min(760, 220 + min(10, len(df_rec)) * 44))
 
     # ==================== 서브 탭 3: 개별 팀 스카우팅 리포트 ====================
     with sub_indiv:
         c_sel1, c_sel2 = st.columns(2)
         sel_team = c_sel1.selectbox("⚽ 분석할 팀 선택", available_teams, key="scout_team")
         compare_options = ["선택 안 함 (리그 평균 비교)"] + [t for t in available_teams if t != sel_team]
-        sel_compare = c_sel2.selectbox("⚔️ 비교 상대팀 (육각형 겹치기)", compare_options, index=0, key="scout_compare_team")
+        if st.session_state.get("scout_compare_team") not in compare_options:
+            st.session_state["scout_compare_team"] = compare_options[0]
+        sel_compare = c_sel2.selectbox("⚔️ 비교 상대팀 (육각형 겹치기 + H2H)", compare_options, key="scout_compare_team")
         compare_team = None if sel_compare.startswith("선택 안 함") else sel_compare
 
         c_opt1, c_opt2, c_opt3 = st.columns([2, 1, 1])
@@ -1286,7 +1464,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
         hc_lines_used = sort_hc_lines(sel_hc_lines) if sel_hc_lines else [-1.0, 1.0]
 
         if st.button(f"🔍 [{sel_team}] 종합 스카우팅 리포트 생성하기", type="primary", use_container_width=True, key="btn_run_scouting"):
-            with st.spinner(f"[{sel_team}] 6각형 차트·누적 추이·로고·9대 배당 데이터를 교차 분석 중입니다..."):
+            with st.spinner(f"[{sel_team}] 6각형 차트·모멘텀 웨이브·로고·9대 배당 데이터를 교차 분석 중입니다..."):
                 bm_lookup, ov_lookup = _build_odds_lookups_cached(spreadsheet_id, tuple(overseas_bookmakers))
                 logo_map = _load_drive_logo_map(LOGO_FOLDER_ID)
                 raw_logo_url = _get_team_logo_url(logo_map, sel_team)
@@ -1392,16 +1570,9 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                     st.info(f"💡 [{sel_team}]의 경기 데이터가 없습니다.")
                     return
 
-                cum_pts, cum_xpts, cum_roi_units = [], [], []
-                acc_p, acc_xp, acc_u = 0.0, 0.0, 0.0
-                for m in matches:
-                    acc_p += (3 if m["res"] == "승" else (1 if m["res"] == "무" else 0))
-                    acc_xp += _poisson_xpts(m["xg"], m["xga"])
-                    if m["team_bm_odd"] >= 1.01:
-                        acc_u += (m["team_bm_odd"] - 1.0) if m["res"] == "승" else -1.0
-                    cum_pts.append(acc_p)
-                    cum_xpts.append(round(acc_xp, 2))
-                    cum_roi_units.append(round(acc_u, 2))
+                r10 = matches[-10:]
+                recent10_xgd = [round(m["xg"] - m["xga"], 2) for m in r10]
+                recent10_res = [m["res"] for m in r10]
 
                 w = sum(1 for m in matches if m["res"] == "승")
                 d = sum(1 for m in matches if m["res"] == "무")
@@ -1409,7 +1580,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                 win_pct = round((w / total_n) * 100, 1)
                 draw_pct = round((d / total_n) * 100, 1)
                 pts = w * 3 + d
-                xpts = round(acc_xp, 1)
+                xpts = round(sum(_poisson_xpts(m["xg"], m["xga"]) for m in matches), 1)
                 pts_diff = round(pts - xpts, 1)
 
                 def _split_stats(sub):
@@ -1632,6 +1803,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
 
                 radar_scores = _compute_radar_scores_for_team(df_filtered, sel_team, bm_lookup)
                 compare_radar_scores = _compute_radar_scores_for_team(df_filtered, compare_team, bm_lookup) if compare_team else None
+                h2h_summary = _compute_h2h_summary(df_stats, sel_team, compare_team) if compare_team else ""
                 radar_avg = round(float(np.mean(radar_scores)), 1)
                 grade, grade_color = _calc_grade(radar_avg)
 
@@ -1649,10 +1821,10 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
 
                 rpt = {
                     "season": sel_season, "league": f"{sel_comp_type} · {sel_league}" if sel_league == "전체" else sel_league, "team": sel_team,
-                    "compare_team": compare_team, "radar_scores": radar_scores,
-                    "compare_radar_scores": compare_radar_scores, "radar_avg": radar_avg,
-                    "grade": grade, "grade_color": grade_color,
-                    "cum_pts": cum_pts, "cum_xpts": cum_xpts, "cum_roi_units": cum_roi_units,
+                    "compare_team": compare_team, "h2h_summary": h2h_summary,
+                    "radar_scores": radar_scores, "compare_radar_scores": compare_radar_scores,
+                    "radar_avg": radar_avg, "grade": grade, "grade_color": grade_color,
+                    "recent10_xgd": recent10_xgd, "recent10_res": recent10_res,
                     "logo_src": logo_src, "logo_transparent": use_transparent_logo,
                     "total_n": total_n, "w": w, "d": d, "l": l, "win_pct": win_pct, "draw_pct": draw_pct,
                     "pts": pts, "xpts": xpts, "pts_diff": pts_diff,
@@ -1691,10 +1863,10 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                     "r5_gf": r5_gf, "r5_xg": r5_xg, "r5_gf_diff": round(r5_gf - avg_gf, 2), "r5_xg_diff": round(r5_xg - avg_xg, 2),
                     "tags": tags
                 }
-                st.session_state["t8_last_rpt_v8"] = rpt
+                st.session_state["t8_last_rpt_v9"] = rpt
 
-        if "t8_last_rpt_v8" in st.session_state:
-            rpt = st.session_state["t8_last_rpt_v8"]
+        if "t8_last_rpt_v9" in st.session_state:
+            rpt = st.session_state["t8_last_rpt_v9"]
             chart_uri, chart_png = _generate_charts_image(rpt, theme_mode=theme_mode)
             rpt["chart_uri"] = chart_uri
 
@@ -1706,7 +1878,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
             m4.metric(f"{rpt['sel_ou']} 오버 / BTTS", f"{rpt['sel_ov_pct']}% / {rpt['btts_pct']}%", f"6각형 평균 {rpt['radar_avg']}점")
 
             st.download_button(
-                label=f"📥 [{rpt['team']}] 6각형 레이더 & 추이 그래프 PNG 별도 저장",
+                label=f"📥 [{rpt['team']}] 6각형 레이더 & 모멘텀 웨이브 PNG 별도 저장",
                 data=chart_png,
                 file_name=f"{rpt['team']}_scouting_chart.png",
                 mime="image/png",
@@ -1714,6 +1886,6 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
             )
 
             with st.expander("📊 / 📋 [네이버 블로그/카페 전용] 팀 종합 스카우팅 리포트 인포그래픽 복사 (추천 ⭐)", expanded=True):
-                st.caption("초록색 버튼을 1번 클릭한 뒤 네이버 블로그/카페 글쓰기 창에서 Ctrl+V 하세요! (6각형 차트 + 투명 로고 + 그래프·용어 설명서 포함)")
+                st.caption("초록색 버튼을 1번 클릭한 뒤 네이버 블로그/카페 글쓰기 창에서 Ctrl+V 하세요! (3줄 총평 + 네온 웨이브 차트 + H2H + 투명 로고 포함)")
                 ig_html = generate_naver_scouting_infographic(rpt, theme_mode=theme_mode)
-                render_clipboard_component(ig_html, f"t8_clip_scouting_v8_{theme_mode}", height=1920)
+                render_clipboard_component(ig_html, f"t8_clip_scouting_v9_{theme_mode}", height=2000)
