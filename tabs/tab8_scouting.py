@@ -17,6 +17,7 @@ from tabs.tab2_scanner import (
 from tabs.tab3_analysis import normalize_bm_dataframe
 
 LOGO_FOLDER_ID = "1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
+SAME_ODDS_TOL = 0.03
 
 INTL_LEAGUE_KEYWORDS = [
     "챔피언스", "챔스", "유로파", "컨퍼런스", "ucl", "uel", "uecl",
@@ -311,7 +312,7 @@ def _parse_outcome_code(r, res_col, hg_col, ag_col):
 
 @st.cache_data(ttl=300, show_spinner=False)
 def _build_odds_lookups_cached(spreadsheet_id, overseas_bookmakers_tuple):
-    """배트맨 + 해외 8개사 배당 룩업 및 동일배당 역대 히스토리(방식 B 통합) 생성"""
+    """배트맨 + 해외 8개사 개별 룩업 및 업체별 동일배당 히스토리 딕셔너리 생성"""
     stats_res_by_dt, stats_res_by_sn = {}, {}
     df_st = load_sheet_data("경기내용", spreadsheet_id)
     if not df_st.empty and "홈팀" in df_st.columns and "원정팀" in df_st.columns:
@@ -357,13 +358,13 @@ def _build_odds_lookups_cached(spreadsheet_id, overseas_bookmakers_tuple):
     bm_dt, bm_sn, bm_pair, bm_hist = _parse_sheet("배트맨")
 
     ov_dt_acc, ov_sn_acc, ov_pair_acc = {}, {}, {}
-    ov_hist_all = []
+    ov_hist_by_bm = {}
     for obm in overseas_bookmakers_tuple:
         o_dt, o_sn, o_pair, o_hist = _parse_sheet(obm)
+        ov_hist_by_bm[obm] = o_hist
         for k, v in o_dt.items(): ov_dt_acc.setdefault(k, []).append(v)
         for k, v in o_sn.items(): ov_sn_acc.setdefault(k, []).append(v)
         for k, v in o_pair.items(): ov_pair_acc.setdefault(k, []).append(v)
-        ov_hist_all.extend(o_hist)
 
     def _agg_dict(acc):
         res = {}
@@ -382,7 +383,7 @@ def _build_odds_lookups_cached(spreadsheet_id, overseas_bookmakers_tuple):
         (bm_dt, bm_sn, bm_pair),
         (_agg_dict(ov_dt_acc), _agg_dict(ov_sn_acc), _agg_dict(ov_pair_acc)),
         bm_hist,
-        ov_hist_all
+        ov_hist_by_bm
     )
 
 
@@ -393,13 +394,13 @@ def _lookup_odds(lookup_tuple, norm_dt, sn, hm, aw):
     return by_pair.get((hm, aw))
 
 
-def _query_same_odds_stats(hist_rows, target_h, target_d, target_a, tol=0.05):
-    """유사 배당(±tol) 역대 승/무/패 통계 산출"""
+def _query_same_odds_stats(hist_rows, target_h, target_d, target_a, tol=SAME_ODDS_TOL):
+    """단일 업체 시트에서 유사 배당(±0.03) 역대 승/무/패 통계 산출"""
     if not hist_rows or target_h < 1.01 or target_a < 1.01:
         return None
     matched = [
         oc for (hv, dv, av, oc) in hist_rows
-        if abs(hv - target_h) <= tol and abs(av - target_a) <= tol and (target_d < 1.01 or abs(dv - target_d) <= tol + 0.05)
+        if abs(hv - target_h) <= tol and abs(av - target_a) <= tol and (target_d < 1.01 or abs(dv - target_d) <= tol)
     ]
     if not matched:
         return None
@@ -408,11 +409,43 @@ def _query_same_odds_stats(hist_rows, target_h, target_d, target_a, tol=0.05):
     d_c = sum(1 for x in matched if x == "D")
     a_c = n - h_c - d_c
     return {
-        "n": n,
+        "n": n, "h_c": h_c, "d_c": d_c, "a_c": a_c,
         "h_pct": round((h_c / n) * 100, 1),
         "d_pct": round((d_c / n) * 100, 1),
         "a_pct": round((a_c / n) * 100, 1),
     }
+
+
+def _query_all_bookmakers_same_odds(bm_hist, ov_hist_by_bm, bm_odds, ov_odds_dict, tol=SAME_ODDS_TOL):
+    """각 업체별 자기 배당으로 자기 시트에서 ±0.03 동일배당 1:1 매칭 후 합산"""
+    bm_h, bm_d, bm_a = bm_odds
+    bm_so = _query_same_odds_stats(bm_hist, bm_h, bm_d, bm_a, tol=tol)
+
+    ov_n = ov_h = ov_d = ov_a = 0
+    matched_bms = 0
+    for obm, hist in (ov_hist_by_bm or {}).items():
+        if not hist:
+            continue
+        o_odds = (ov_odds_dict or {}).get(obm)
+        if not o_odds or o_odds[0] < 1.01 or o_odds[2] < 1.01:
+            continue
+        st_o = _query_same_odds_stats(hist, o_odds[0], o_odds[1], o_odds[2], tol=tol)
+        if st_o:
+            matched_bms += 1
+            ov_n += st_o["n"]
+            ov_h += st_o["h_c"]
+            ov_d += st_o["d_c"]
+            ov_a += st_o["a_c"]
+
+    ov_so = None
+    if ov_n > 0:
+        ov_so = {
+            "n": ov_n, "bms": matched_bms,
+            "h_pct": round((ov_h / ov_n) * 100, 1),
+            "d_pct": round((ov_d / ov_n) * 100, 1),
+            "a_pct": round((ov_a / ov_n) * 100, 1),
+        }
+    return bm_so, ov_so
 
 
 def _calc_6axis_from_list(ms):
@@ -641,8 +674,32 @@ def _compute_outlier_alerts(df_rank):
     return df_a
 
 
-def _load_round_scan_fixtures(spreadsheet_id):
-    """구글 시트 '라운드스캔' 탭에서 당일 경기 + 배트맨 배당 + 핸디캡 + 언오버 기준점 자동 인식"""
+def _extract_bookmaker_odds_from_row(r, cols, bm_name):
+    """라운드스캔 행에서 특정 업체(배트맨 또는 해외업체)의 승/무/패 배당 추출"""
+    bm_low = str(bm_name).strip().lower()
+    cand_cols = [c for c in cols if bm_low in c.lower() or (bm_low == "배트맨" and "batman" in c.lower())]
+    if not cand_cols:
+        return 0.0, 0.0, 0.0
+
+    h_c = next((c for c in cand_cols if any(k in c for k in ["홈", "승", "H", "h"]) and not any(x in c for x in ["핸디", "오버", "언더"])), None)
+    d_c = next((c for c in cand_cols if any(k in c for k in ["무", "D", "d"]) and not any(x in c for x in ["핸디", "오버", "언더"])), None)
+    a_c = next((c for c in cand_cols if any(k in c for k in ["원", "패", "A", "a"]) and not any(x in c for x in ["핸디", "오버", "언더"])), None)
+
+    hv = _to_float(r.get(h_c), 0.0) if h_c else 0.0
+    dv = _to_float(r.get(d_c), 0.0) if d_c else 0.0
+    av = _to_float(r.get(a_c), 0.0) if a_c else 0.0
+
+    # 단일 셀('1.85 / 3.40 / 4.20' 등)에 3개 배당이 같이 적힌 경우 자동 분리
+    if hv < 1.01 or av < 1.01:
+        for sc in cand_cols:
+            nums = [float(x) for x in re.findall(r"\d+\.\d+", str(r.get(sc, "")))]
+            if len(nums) >= 3:
+                return nums[0], nums[1], nums[2]
+    return hv, dv, av
+
+
+def _load_round_scan_fixtures(spreadsheet_id, overseas_bookmakers):
+    """구글 시트 '라운드스캔' 탭에서 당일 경기 + 배트맨 및 해외 8개사 개별 배당 + 핸디/언오버 기준점 자동 인식"""
     df_rs = load_sheet_data("라운드스캔", spreadsheet_id)
     if df_rs.empty:
         df_rs = load_sheet_data("라운드 스캔", spreadsheet_id)
@@ -670,24 +727,9 @@ def _load_round_scan_fixtures(spreadsheet_id):
     dt_col = _find_col(["경기날짜", "날짜", "일시"], ["날짜", "일시", "시간", "date"])
     match_col = _find_col(["경기명", "대진", "매치"], ["경기명", "대진", "매치"])
 
-    # 1순위: '배트맨'이 포함된 승/무/패(또는 홈/무/원) 컬럼 찾기
-    bm_cols = [c for c in cols if "배트맨" in c or "batman" in c.lower()]
-    bm_single_col = None
-    h_odd_col = next((c for c in bm_cols if any(k in c for k in ["홈", "승", "H", "h"]) and not any(x in c for x in ["핸디", "오버", "언더"])), None)
-    d_odd_col = next((c for c in bm_cols if any(k in c for k in ["무", "D", "d"]) and not any(x in c for x in ["핸디", "오버", "언더"])), None)
-    a_odd_col = next((c for c in bm_cols if any(k in c for k in ["원", "패", "A", "a"]) and not any(x in c for x in ["핸디", "오버", "언더"])), None)
-
-    # '배트맨' 단일 컬럼에 '1.85 / 3.40 / 4.20' 형태로 들어있는 경우 대비
-    if not (h_odd_col and a_odd_col) and bm_cols:
-        bm_single_col = bm_cols[0]
-
-    # 2순위: 일반 배당 컬럼명 탐색
-    if not h_odd_col:
-        h_odd_col = _find_col(["홈배당", "배당_홈", "해당_홈", "승배당", "홈승", "승"], ["홈배당", "배당_홈", "해당_홈", "홈_승", "h_odds"], ["핸디", "언오버", "오버", "언더"])
-    if not d_odd_col:
-        d_odd_col = _find_col(["무배당", "배당_무", "해당_무", "무승부", "무"], ["무배당", "배당_무", "해당_무", "d_odds"], ["핸디", "언오버"])
-    if not a_odd_col:
-        a_odd_col = _find_col(["원정배당", "배당_원", "해당_원", "패배당", "원정승", "패"], ["원정배당", "배당_원", "해당_원", "원정_승", "a_odds"], ["핸디", "언오버", "오버", "언더"])
+    h_gen_col = _find_col(["홈배당", "배당_홈", "해당_홈", "승배당", "홈승", "승"], ["홈배당", "배당_홈", "해당_홈", "홈_승", "h_odds"], ["핸디", "언오버", "오버", "언더"])
+    d_gen_col = _find_col(["무배당", "배당_무", "해당_무", "무승부", "무"], ["무배당", "배당_무", "해당_무", "d_odds"], ["핸디", "언오버"])
+    a_gen_col = _find_col(["원정배당", "배당_원", "해당_원", "패배당", "원정승", "패"], ["원정배당", "배당_원", "해당_원", "원정_승", "a_odds"], ["핸디", "언오버", "오버", "언더"])
 
     hc_col = _find_col(["핸디기준", "핸디캡", "핸디", "기준점_핸디", "HC"], ["핸디", "handicap", "hc"], ["배당", "승", "패", "무"])
     ou_col = _find_col(["언오버기준", "언오버", "기준점_언오버", "OU", "U/O"], ["언오버", "오버기준", "u/o", "ou"], ["배당", "오버배당", "언더배당"])
@@ -700,15 +742,19 @@ def _load_round_scan_fixtures(spreadsheet_id):
         dt = str(r.get(dt_col, "")).strip() if dt_col else ""
         if dt.lower() == "nan": dt = ""
 
-        bm_h = _to_float(r.get(h_odd_col), 0.0) if h_odd_col else 0.0
-        bm_d = _to_float(r.get(d_odd_col), 0.0) if d_odd_col else 0.0
-        bm_a = _to_float(r.get(a_odd_col), 0.0) if a_odd_col else 0.0
+        # 배트맨 배당 추출 (전용 컬럼 우선 -> 일반 컬럼 보조)
+        bm_h, bm_d, bm_a = _extract_bookmaker_odds_from_row(r, cols, "배트맨")
+        if bm_h < 1.01 or bm_a < 1.01:
+            bm_h = _to_float(r.get(h_gen_col), 0.0) if h_gen_col else 0.0
+            bm_d = _to_float(r.get(d_gen_col), 0.0) if d_gen_col else 0.0
+            bm_a = _to_float(r.get(a_gen_col), 0.0) if a_gen_col else 0.0
 
-        # 단일 셀('1.85 / 3.40 / 4.20' 등)에서 숫자 3개 자동 추출
-        if (bm_h < 1.01 or bm_a < 1.01) and bm_single_col:
-            nums = [float(x) for x in re.findall(r"\d+\.\d+", str(r.get(bm_single_col, "")))]
-            if len(nums) >= 3:
-                bm_h, bm_d, bm_a = nums[0], nums[1], nums[2]
+        # 해외 8개사 개별 배당 추출
+        ov_odds_dict = {}
+        for obm in overseas_bookmakers:
+            oh, od, oa = _extract_bookmaker_odds_from_row(r, cols, obm)
+            if oh >= 1.01 and oa >= 1.01:
+                ov_odds_dict[obm] = (oh, od, oa)
 
         hc_line = _parse_line_float(r.get(hc_col), None) if hc_col else None
         ou_line = _parse_line_float(r.get(ou_col), None) if ou_col else None
@@ -718,6 +764,7 @@ def _load_round_scan_fixtures(spreadsheet_id):
             fixtures.append({
                 "home": hm, "away": aw, "league": lg, "date": dt,
                 "bm_h": bm_h, "bm_d": bm_d, "bm_a": bm_a,
+                "ov_odds_dict": ov_odds_dict,
                 "hc_line": hc_line if hc_line is not None else -1.0,
                 "ou_line": ou_line if ou_line is not None else 2.5,
             })
@@ -738,8 +785,8 @@ def _load_round_scan_fixtures(spreadsheet_id):
     return fixtures, cols
 
 
-def _analyze_round_matchups(fixtures, df_rank, bm_lookup, bm_hist, ov_hist):
-    """라운드스캔 경기들을 포아송 + 배트맨/해외8개사 동일배당 연계 + +EV까지 종합 분석"""
+def _analyze_round_matchups(fixtures, df_rank, bm_lookup, bm_hist, ov_hist_by_bm):
+    """라운드스캔 경기들을 포아송 + 업체별 1:1 동일배당(±0.03) + +EV까지 종합 분석"""
     if df_rank.empty or not fixtures:
         return pd.DataFrame()
 
@@ -771,9 +818,10 @@ def _analyze_round_matchups(fixtures, df_rank, bm_lookup, bm_hist, ov_hist):
         lg_raw, dt_raw = fx.get("league", ""), fx.get("date", "")
         hc_l, ou_l = fx.get("hc_line", -1.0), fx.get("ou_line", 2.5)
         bm_h, bm_d, bm_a = fx.get("bm_h", 0.0), fx.get("bm_d", 0.0), fx.get("bm_a", 0.0)
+        ov_odds_dict = fx.get("ov_odds_dict", {})
         hr, ar = _find_team(h_raw, lg_raw), _find_team(a_raw, lg_raw)
 
-        # 배당 미입력 시 '배트맨' 시트에서 자동 조회
+        # 배트맨 배당 미입력 시 '배트맨' 시트에서 자동 조회
         if bm_h < 1.01 or bm_a < 1.01:
             t_h = hr["팀명"] if hr is not None else h_raw
             t_a = ar["팀명"] if ar is not None else a_raw
@@ -786,10 +834,11 @@ def _analyze_round_matchups(fixtures, df_rank, bm_lookup, bm_hist, ov_hist):
                 "날짜": dt_raw or "-", "리그": lg_raw or "-",
                 "경기": f"{h_raw} vs {a_raw}", "추천점수": 0.0, "추천태그": "⚠️ 데이터 매칭 실패",
                 "선정이유": "경기내용 시트에 해당 팀 데이터가 부족하거나 팀명이 다릅니다.",
-                "예상스코어": "-", "동일배당(배트맨/해외)": "-", "가치배당(+EV)": "-", "기준점적중": "-",
+                "예상스코어": "-", "동일배당(±0.03)": "-", "가치배당(+EV)": "-", "기준점적중": "-",
                 "홈팀_실제명": hr["팀명"] if hr is not None else "",
                 "원정팀_실제명": ar["팀명"] if ar is not None else "",
-                "홈배당": bm_h, "무배당": bm_d, "원정배당": bm_a, "핸디기준": hc_l, "언오버기준": ou_l,
+                "홈배당": bm_h, "무배당": bm_d, "원정배당": bm_a, "ov_odds_dict": ov_odds_dict,
+                "핸디기준": hc_l, "언오버기준": ou_l,
             })
             continue
 
@@ -798,9 +847,8 @@ def _analyze_round_matchups(fixtures, df_rank, bm_lookup, bm_hist, ov_hist):
         poiss = _poisson_match_probs(lam_h, lam_a, ou_line=ou_l, hc_line=hc_l)
         ev_badges, _ = _calc_ev_badges(poiss, bm_h, bm_d, bm_a)
 
-        # 방식 B: 배트맨 + 해외 8개사 통합 동일배당(±0.05) 연계 조회
-        bm_so = _query_same_odds_stats(bm_hist, bm_h, bm_d, bm_a, tol=0.05)
-        ov_so = _query_same_odds_stats(ov_hist, bm_h, bm_d, bm_a, tol=0.05)
+        # 각 업체별 자기 배당 1:1 매칭 (±0.03)
+        bm_so, ov_so = _query_all_bookmakers_same_odds(bm_hist, ov_hist_by_bm, (bm_h, bm_d, bm_a), ov_odds_dict, tol=SAME_ODDS_TOL)
 
         so_bonus = 0.0
         so_align_txt = ""
@@ -814,8 +862,8 @@ def _analyze_round_matchups(fixtures, df_rank, bm_lookup, bm_hist, ov_hist):
 
         so_str_parts = []
         if bm_so: so_str_parts.append(f"배트맨({bm_so['n']}전): 승{bm_so['h_pct']}%/무{bm_so['d_pct']}%/패{bm_so['a_pct']}%")
-        if ov_so: so_str_parts.append(f"해외8사({ov_so['n']}전): 승{ov_so['h_pct']}%/무{ov_so['d_pct']}%/패{ov_so['a_pct']}%")
-        so_summary = " | ".join(so_str_parts) if so_str_parts else "유사배당 표본 부족"
+        if ov_so: so_str_parts.append(f"해외{ov_so['bms']}사({ov_so['n']}전): 승{ov_so['h_pct']}%/무{ov_so['d_pct']}%/패{ov_so['a_pct']}%")
+        so_summary = " | ".join(so_str_parts) if so_str_parts else "유사배당(±0.03) 표본 부족"
 
         avg_power = (hr["종합점수"] + ar["종합점수"]) / 2.0
         power_gap = abs(hr["종합점수"] - ar["종합점수"])
@@ -857,11 +905,12 @@ def _analyze_round_matchups(fixtures, df_rank, bm_lookup, bm_hist, ov_hist):
             "추천태그": " · ".join(tags[:2]),
             "선정이유": " + ".join(reasons[:2]),
             "예상스코어": f"{top_sc[0]} ({top_sc[1]}%) · 승{poiss['hw_pct']}%/무{poiss['dr_pct']}%/패{poiss['aw_pct']}%",
-            "동일배당(배트맨/해외)": so_summary,
+            "동일배당(±0.03)": so_summary,
             "가치배당(+EV)": " / ".join(ev_badges) if ev_badges else "-",
             "기준점적중": f"핸디({format_hc_label(hc_l)}) {poiss['hc_w_pct']}% · {ou_l}오버 {poiss['ov_pct']}%",
             "홈팀_실제명": hr["팀명"], "원정팀_실제명": ar["팀명"],
-            "홈배당": bm_h, "무배당": bm_d, "원정배당": bm_a, "핸디기준": hc_l, "언오버기준": ou_l,
+            "홈배당": bm_h, "무배당": bm_d, "원정배당": bm_a, "ov_odds_dict": ov_odds_dict,
+            "핸디기준": hc_l, "언오버기준": ou_l,
         })
 
     df_res = pd.DataFrame(results)
@@ -941,7 +990,7 @@ def generate_naver_power_ranking_infographic(df_top, season, league, sort_label,
 
 
 def generate_naver_round_rec_infographic(df_rec, theme_mode="dark"):
-    """네이버 블로그/카페용 이번 라운드 주목할 추천 매치 TOP 카드 (동일배당 · +EV 포함)"""
+    """네이버 블로그/카페용 이번 라운드 주목할 추천 매치 TOP 카드 (업체별 1:1 ±0.03 동일배당 · +EV 포함)"""
     is_dark = (theme_mode == "dark")
     p = {
         "wrap_bg": "#0b1120" if is_dark else "#ffffff",
@@ -963,7 +1012,7 @@ def generate_naver_round_rec_infographic(df_rec, theme_mode="dark"):
         bg = p["row_bg1"] if i % 2 == 1 else p["row_bg2"]
         ev_txt = r.get("가치배당(+EV)", "-")
         ev_color = p["c_green"] if ev_txt != "-" else p["txt_body"]
-        so_txt = r.get("동일배당(배트맨/해외)", "-")
+        so_txt = r.get("동일배당(±0.03)", "-")
         rows_html += f"""
         <tr>
             <td bgcolor="{bg}" style="padding: 10px 5px; font-size: 13px; font-weight: 800; color: {p['c_gold']}; text-align: center; border-bottom: 1px solid {p['bd']};">{i}</td>
@@ -981,7 +1030,7 @@ def generate_naver_round_rec_infographic(df_rec, theme_mode="dark"):
                 <td bgcolor="#0f172a" style="padding: 18px 20px;">
                     <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">🎯 ROUND MATCHUP SPOTLIGHT</div>
                     <div style="font-size: 22px; font-weight: 800; color: #ffffff;">이번 라운드 주목할 빅매치 &amp; 가치 배당 TOP {min(10, len(df_rec))}</div>
-                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">양 팀 6각형 지수 · 포아송 예상 스코어 · 배트맨/해외 8개사 동일배당 교차 분석</div>
+                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">양 팀 6각형 지수 · 포아송 예상 스코어 · 업체별 1:1 동일배당(±0.03) 교차 분석</div>
                 </td>
             </tr>
         </table>
@@ -990,7 +1039,7 @@ def generate_naver_round_rec_infographic(df_rec, theme_mode="dark"):
                 <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">순위</th>
                 <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">리그</th>
                 <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 8px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: left;">대진 &amp; 포인트</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">포아송 예측 &amp; 동일배당 흐름</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">포아송 예측 &amp; 동일배당(±0.03)</th>
                 <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">가치 배당(+EV)</th>
             </tr>
             {rows_html}
@@ -1221,7 +1270,7 @@ def _build_3line_summary(rpt):
 
 
 def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
-    """네이버 블로그/카페용 1:1 매치 프리뷰 + 동일배당(배트맨/해외) + 전술/골타이밍 + 최종픽 + 포아송 설명서"""
+    """네이버 블로그/카페용 1:1 매치 프리뷰 + 업체별 1:1 동일배당(±0.03) + 전술/골타이밍 + 최종픽 + 포아송 설명서"""
     is_dark = (theme_mode == "dark")
     p = {
         "wrap_bg": "#0b1120" if is_dark else "#ffffff",
@@ -1312,12 +1361,12 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
             </tr>
         </table>
 
-        <!-- 포아송 예측 + 배트맨/해외8개사 동일배당 + +EV -->
+        <!-- 포아송 예측 + 업체별 1:1 동일배당(±0.03) + +EV -->
         <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: {p['row_bg2']}; border-bottom: 1px solid {p['bd_strong']};">
             <tr>
                 <td bgcolor="{p['row_bg2']}" style="padding: 14px 18px; font-size: 13.5px; color: {p['txt_body']}; line-height: 1.9;">
                     <b style="color: {p['c_gold']};">🎲 포아송 예상 스코어 TOP 3:</b> {top3_html} &nbsp;(기대득점 {poiss['lam_h']} vs {poiss['lam_a']})<br>
-                    <b style="color: {p['txt_main']};">📊 동일배당 역대 흐름 (±0.05):</b> {prev['same_odds_summary']}<br>
+                    <b style="color: {p['txt_main']};">📊 동일배당 역대 흐름 (±0.03):</b> {prev['same_odds_summary']}<br>
                     <b style="color: {p['txt_main']};">📐 기준점 예측:</b> 핸디({format_hc_label(prev['hc_line'])}) 홈 적중 <b style="color: {p['c_home']};">{poiss['hc_w_pct']}%</b> · 언오버({prev['ou_line']}) 오버 <b style="color: {p['c_green']};">{poiss['ov_pct']}%</b><br>
                     <b style="color: {p['txt_main']};">💎 가치 배당(+EV) 탐지:</b> {ev_badges_html}<br>
                     <b style="color: {p['txt_main']};">⚔️ 역대 맞대결(H2H):</b> {prev['h2h_summary']}
@@ -1391,7 +1440,7 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
                 <td bgcolor="{p['row_bg1']}" style="padding: 12px 18px; font-size: 12.5px; color: {p['txt_body']}; line-height: 1.8;">
                     <b style="color: {p['txt_main']};">① 포아송(Poisson) 승부 예측이란?</b> 홈팀의 공격력(xG)과 원정팀의 수비력(xGA)을 수학 확률 모델에 넣어 0:0부터 6:6까지 모든 스코어가 나올 확률을 계산한 뒤, 가장 유력한 스코어와 승·무·패 확률을 도출하는 유럽 축구 데이터 분석 표준 기법입니다.<br>
                     <b style="color: {p['txt_main']};">② 가치 배당(+EV)이란?</b> 데이터로 계산한 실제 승리 확률보다 배트맨 배당이 더 후하게 책정된 구간입니다. 장기적으로 (+EV) 구간만 공략하면 수학적으로 수익이 쌓이는 '꿀배당' 신호입니다.<br>
-                    <b style="color: {p['txt_main']};">③ 동일배당 역대 흐름(배트맨/해외 8개사):</b> 과거에 이번 경기와 거의 같은 배당(±0.05)이 나왔을 때 실제로 홈승·무승부·원정승이 몇 % 비율로 터졌는지 집계한 통계입니다.
+                    <b style="color: {p['txt_main']};">③ 동일배당 역대 흐름(±0.03):</b> 배트맨 및 해외 8개사 각각 자기 배당과 유사(±0.03)했던 과거 경기에서 실제로 홈승·무승부·원정승이 몇 % 비율로 터졌는지 합산한 통계입니다.
                 </td>
             </tr>
         </table>
@@ -1744,7 +1793,7 @@ def _build_blog_titles_and_tags(prev):
 
     titles = [
         f"[{lg}] {hm} vs {aw} 최종 데이터 분석 & 승부 예측 ({ev_tag})",
-        f"{hm}({prev['h_grade']}등급) vs {aw}({prev['a_grade']}등급) 맞대결 프리뷰 — 동일배당 & 포아송 픽 총정리",
+        f"{hm}({prev['h_grade']}등급) vs {aw}({prev['a_grade']}등급) 맞대결 프리뷰 — 동일배당(±0.03) & 포아송 픽 총정리",
         f"오늘의 승부처! {hm} vs {aw} 홈/원정 전력 비교 및 {prev['ou_line']} 언오버·핸디캡 핵심 분석",
     ]
     clean_lg = re.sub(r"[^가-힣a-zA-Z0-9]", "", str(lg))
@@ -1759,12 +1808,12 @@ def _build_blog_titles_and_tags(prev):
 
 
 def _build_matchup_preview_data(
-    df_filtered, df_stats, home_team, away_team, bm_lookup, bm_hist, ov_hist, logo_map,
-    ou_line=2.5, hc_line=-1.0, bm_h=0.0, bm_d=0.0, bm_a=0.0,
+    df_filtered, df_stats, home_team, away_team, bm_lookup, bm_hist, ov_hist_by_bm, logo_map,
+    ou_line=2.5, hc_line=-1.0, bm_h=0.0, bm_d=0.0, bm_a=0.0, ov_odds_dict=None,
     league_label="전체", date_label="-", use_transparent_logo=True
 ):
-    """1:1 매치 프리뷰 + 방식 B 동일배당(배트맨+해외8개사) + 전술/골타이밍 + 최종픽/리스크 생성"""
-    # 배당 미입력 시 '배트맨' 시트에서 자동 조회
+    """1:1 매치 프리뷰 + 업체별 1:1 동일배당(±0.03) + 전술/골타이밍 + 최종픽/리스크 생성"""
+    # 배트맨 배당 미입력 시 '배트맨' 시트에서 자동 조회
     if bm_h < 1.01 or bm_a < 1.01:
         bm_auto = _lookup_odds(bm_lookup, _norm_date(date_label), "", home_team, away_team)
         if bm_auto:
@@ -1816,15 +1865,16 @@ def _build_matchup_preview_data(
     poiss = _poisson_match_probs(lam_h, lam_a, ou_line=ou_line, hc_line=hc_line)
     ev_badges, ev_detail = _calc_ev_badges(poiss, bm_h, bm_d, bm_a)
 
-    # 방식 B: 배트맨 + 해외 8개사 통합 동일배당(±0.05) 조회
-    bm_so = _query_same_odds_stats(bm_hist, bm_h, bm_d, bm_a, tol=0.05)
-    ov_so = _query_same_odds_stats(ov_hist, bm_h, bm_d, bm_a, tol=0.05)
+    # 각 업체별 자기 배당 1:1 매칭 (±0.03) 합산
+    bm_so, ov_so = _query_all_bookmakers_same_odds(
+        bm_hist, ov_hist_by_bm, (bm_h, bm_d, bm_a), ov_odds_dict or {}, tol=SAME_ODDS_TOL
+    )
     so_parts = []
     if bm_so:
         so_parts.append(f"배트맨({bm_so['n']}전): 홈승 {bm_so['h_pct']}% · 무 {bm_so['d_pct']}% · 원정승 {bm_so['a_pct']}%")
     if ov_so:
-        so_parts.append(f"해외 8개사({ov_so['n']}전): 홈승 {ov_so['h_pct']}% · 무 {ov_so['d_pct']}% · 원정승 {ov_so['a_pct']}%")
-    same_odds_summary = " &nbsp;|&nbsp; ".join(so_parts) if so_parts else "배당 미입력 또는 유사배당(±0.05) 표본 부족"
+        so_parts.append(f"해외 {ov_so['bms']}개사({ov_so['n']}전): 홈승 {ov_so['h_pct']}% · 무 {ov_so['d_pct']}% · 원정승 {ov_so['a_pct']}%")
+    same_odds_summary = " &nbsp;|&nbsp; ".join(so_parts) if so_parts else "배당 미입력 또는 유사배당(±0.03) 표본 부족"
 
     # 전술·템포 상성 분석
     def _main_tac(ms):
@@ -1886,7 +1936,7 @@ def _build_matchup_preview_data(
     if dr_p >= 28.0:
         risks.append(f"무승부 확률({dr_p}%)이 높아 일반 승/패 단통 접근 시 리스크 존재")
     if bm_so and ov_so and abs(bm_so["h_pct"] - ov_so["h_pct"]) >= 15.0:
-        risks.append("배트맨과 해외 8개사의 동일배당 역대 흐름에 괴리 발생")
+        risks.append("배트맨과 해외 업체 간 동일배당 역대 흐름에 괴리 발생")
     if not risks:
         risks.append("양 팀 최근 5경기 흐름과 선발 라인업(결장자) 최종 확인 권장")
     risk_warning = " / ".join(risks[:2])
@@ -1971,7 +2021,14 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
         st.info("💡 선택한 시즌/대회/리그 조건에 해당하는 팀 데이터가 없습니다.")
         return
 
-    # 2번 탭 -> 4번 탭(1:1 매치 프리뷰) 원클릭 세팅 처리
+    SUBTAB_OPTIONS = [
+        "🏆 파워 랭킹 & 레이더 알람",
+        "🎯 라운드스캔 경기 추천",
+        "📋 개별 팀 종합 스카우팅",
+        "⚔️ 1:1 매치 프리뷰 & 승부 예측",
+    ]
+
+    # 2번 탭 -> 4번 탭(1:1 매치 프리뷰) 원클릭 세팅 및 자동 탭 이동 처리
     if "t8_pending_preview" in st.session_state:
         pv = st.session_state.pop("t8_pending_preview")
         if pv["home"] in available_teams and pv["away"] in available_teams:
@@ -1982,21 +2039,29 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
             st.session_state["prev_bm_h"] = float(pv["bm_h"])
             st.session_state["prev_bm_d"] = float(pv["bm_d"])
             st.session_state["prev_bm_a"] = float(pv["bm_a"])
+            st.session_state["prev_ov_odds_dict"] = pv.get("ov_odds_dict", {})
             st.session_state["prev_meta"] = (pv["league"], pv["date"])
-            st.session_state["t8_jump_notice"] = f"✅ [{pv['home']} vs {pv['away']}]가 [⚔️ 1:1 매치 프리뷰 & 승부 예측] 탭에 배당·기준점과 함께 자동 세팅되었습니다!"
+            st.session_state["t8_active_subtab"] = SUBTAB_OPTIONS[3]
+            st.session_state["t8_jump_notice"] = f"✅ [{pv['home']} vs {pv['away']}]가 배당·기준점과 함께 자동 세팅되었습니다!"
+
+    if st.session_state.get("t8_active_subtab") not in SUBTAB_OPTIONS:
+        st.session_state["t8_active_subtab"] = SUBTAB_OPTIONS[0]
+
+    # 탭 튕김 방지 가로형 네비게이션 바
+    active_subtab = st.radio(
+        "메뉴 선택",
+        SUBTAB_OPTIONS,
+        horizontal=True,
+        label_visibility="collapsed",
+        key="t8_active_subtab",
+    )
+    st.markdown("---")
 
     if "t8_jump_notice" in st.session_state:
         st.success(st.session_state.pop("t8_jump_notice"))
 
-    sub_rank, sub_round, sub_indiv, sub_prev = st.tabs([
-        "🏆 파워 랭킹 & 레이더 알람",
-        "🎯 라운드스캔 경기 추천",
-        "📋 개별 팀 종합 스카우팅",
-        "⚔️ 1:1 매치 프리뷰 & 승부 예측"
-    ])
-
     # ==================== 서브 탭 1: 전체 팀 파워 랭킹 + 레이더 알람 ====================
-    with sub_rank:
+    if active_subtab == SUBTAB_OPTIONS[0]:
         st.caption("같은 팀이라도 리그별로 분리 집계되며, 직전 라운드 대비 순위 변동(▲/▼)과 특이 지표 레이더 알람을 자동 추출합니다.")
         r_c1, r_c2, r_c3 = st.columns([2, 1, 1])
         sort_opt = r_c1.selectbox(
@@ -2048,18 +2113,18 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                     render_clipboard_component(rank_html, f"t8_clip_rank_{theme_mode}", height=min(980, 260 + len(df_sorted) * 38))
 
     # ==================== 서브 탭 2: 라운드스캔 경기 고도화 추천 ====================
-    with sub_round:
-        st.caption("구글 시트 '라운드스캔' 탭의 당일 경기·배트맨 배당·기준점을 자동 인식해 포아송 + 배트맨/해외 8개사 동일배당을 교차 분석합니다.")
-        if st.button("🎯 '라운드스캔' 시트 경기 자동 불러오기 & 동일배당 연계 추천 분석", type="primary", use_container_width=True, key="btn_run_round_rec"):
-            with st.spinner("라운드스캔 경기 + 포아송 + 배트맨/해외 8개사 동일배당을 교차 분석 중입니다..."):
-                fixtures, rs_cols = _load_round_scan_fixtures(spreadsheet_id)
+    elif active_subtab == SUBTAB_OPTIONS[1]:
+        st.caption("구글 시트 '라운드스캔' 탭의 당일 경기·각 업체별 배당·기준점을 자동 인식해 포아송 + 업체별 1:1 동일배당(±0.03)을 교차 분석합니다.")
+        if st.button("🎯 '라운드스캔' 시트 경기 자동 불러오기 & 동일배당(±0.03) 연계 추천 분석", type="primary", use_container_width=True, key="btn_run_round_rec"):
+            with st.spinner("라운드스캔 경기 + 포아송 + 업체별 1:1 동일배당(±0.03)을 교차 분석 중입니다..."):
+                fixtures, rs_cols = _load_round_scan_fixtures(spreadsheet_id, overseas_bookmakers)
                 if not fixtures:
                     st.warning(f"⚠️ '라운드스캔' 시트에서 경기를 찾지 못했습니다. (감지된 컬럼: {rs_cols if rs_cols else '시트 없음'})")
                     st.session_state.pop("t8_round_rec_df", None)
                 else:
-                    bm_lookup, _, bm_hist, ov_hist = _build_odds_lookups_cached(spreadsheet_id, tuple(overseas_bookmakers))
+                    bm_lookup, _, bm_hist, ov_hist_by_bm = _build_odds_lookups_cached(spreadsheet_id, tuple(overseas_bookmakers))
                     df_rank_all = _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=1)
-                    df_rec = _analyze_round_matchups(fixtures, df_rank_all, bm_lookup, bm_hist, ov_hist)
+                    df_rec = _analyze_round_matchups(fixtures, df_rank_all, bm_lookup, bm_hist, ov_hist_by_bm)
                     st.session_state["t8_round_rec_df"] = df_rec
 
         if "t8_round_rec_df" in st.session_state:
@@ -2080,10 +2145,10 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                                 f"**{row_t['경기']}** ({row_t['리그']})\n\n"
                                 f"• {row_t['선정이유']}\n\n"
                                 f"• 예상: `{row_t['예상스코어']}`\n\n"
-                                f"• 동일배당: `{row_t.get('동일배당(배트맨/해외)', '-')}`"
+                                f"• 동일배당: `{row_t.get('동일배당(±0.03)', '-')}`"
                             )
 
-                rec_cols = [c for c in ["날짜", "리그", "경기", "추천점수", "추천태그", "선정이유", "예상스코어", "동일배당(배트맨/해외)", "가치배당(+EV)", "기준점적중"] if c in df_rec.columns]
+                rec_cols = [c for c in ["날짜", "리그", "경기", "추천점수", "추천태그", "선정이유", "예상스코어", "동일배당(±0.03)", "가치배당(+EV)", "기준점적중"] if c in df_rec.columns]
                 df_rec_disp = df_rec[rec_cols].copy()
                 df_rec_disp.index = range(1, len(df_rec_disp) + 1)
                 st.dataframe(df_rec_disp, use_container_width=True)
@@ -2091,13 +2156,14 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                 if not valid_recs.empty:
                     j_c1, j_c2 = st.columns([2.3, 1])
                     jump_labels = [f"{i+1}위 | {r['경기']} ({r['추천태그']} · {r['선정이유']})" for i, r in valid_recs.iterrows()]
-                    sel_jump_idx = j_c1.selectbox("⚡ 4번 탭(1:1 매치 프리뷰)으로 바로 넘길 추천 경기 선택", range(len(jump_labels)), format_func=lambda i: jump_labels[i], key="scout_jump_sel")
-                    if j_c2.button("⚔️ 1:1 프리뷰로 바로 세팅", type="primary", use_container_width=True, key="btn_jump_to_prev"):
+                    sel_jump_idx = j_c1.selectbox("⚡ 4번 탭(1:1 매치 프리뷰)으로 바로 이동할 추천 경기 선택", range(len(jump_labels)), format_func=lambda i: jump_labels[i], key="scout_jump_sel")
+                    if j_c2.button("⚔️ 1:1 프리뷰로 바로 이동", type="primary", use_container_width=True, key="btn_jump_to_prev"):
                         rj = valid_recs.iloc[sel_jump_idx]
                         st.session_state["t8_pending_preview"] = {
                             "home": rj["홈팀_실제명"], "away": rj["원정팀_실제명"],
                             "ou_line": rj["언오버기준"], "hc_line": rj["핸디기준"],
                             "bm_h": rj["홈배당"], "bm_d": rj["무배당"], "bm_a": rj["원정배당"],
+                            "ov_odds_dict": rj.get("ov_odds_dict", {}),
                             "league": rj["리그"], "date": rj["날짜"]
                         }
                         st.rerun()
@@ -2107,7 +2173,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                     render_clipboard_component(rec_html, f"t8_clip_rec_{theme_mode}", height=min(760, 220 + min(10, len(df_rec)) * 52))
 
     # ==================== 서브 탭 3: 개별 팀 종합 스카우팅 리포트 ====================
-    with sub_indiv:
+    elif active_subtab == SUBTAB_OPTIONS[2]:
         c_sel1, c_sel2 = st.columns(2)
         sel_team = c_sel1.selectbox("⚽ 분석할 팀 선택", available_teams, key="scout_team")
         compare_options = ["선택 안 함 (리그 평균 비교)"] + [t for t in available_teams if t != sel_team]
@@ -2415,7 +2481,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                 if roi_pct >= 15 and len(bm_valid) >= 3: tags.append("#배당효자팀")
                 if not tags: tags.append("#밸런스형")
 
-                st.session_state["t8_last_rpt_v11"] = {
+                st.session_state["t8_last_rpt_v12"] = {
                     "season": sel_season, "league": f"{sel_comp_type} · {sel_league}" if sel_league == "전체" else sel_league, "team": sel_team,
                     "compare_team": compare_team, "h2h_summary": h2h_summary,
                     "radar_scores": radar_scores, "compare_radar_scores": compare_radar_scores,
@@ -2460,8 +2526,8 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                     "tags": tags
                 }
 
-        if "t8_last_rpt_v11" in st.session_state:
-            rpt = st.session_state["t8_last_rpt_v11"]
+        if "t8_last_rpt_v12" in st.session_state:
+            rpt = st.session_state["t8_last_rpt_v12"]
             chart_uri, chart_png = _generate_charts_image(rpt, theme_mode=theme_mode)
             rpt["chart_uri"] = chart_uri
 
@@ -2478,11 +2544,11 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
             )
             with st.expander("📊 / 📋 [네이버 블로그/카페 전용] 팀 종합 스카우팅 리포트 인포그래픽 복사 (추천 ⭐)", expanded=True):
                 ig_html = generate_naver_scouting_infographic(rpt, theme_mode=theme_mode)
-                render_clipboard_component(ig_html, f"t8_clip_scouting_v11_{theme_mode}", height=2000)
+                render_clipboard_component(ig_html, f"t8_clip_scouting_v12_{theme_mode}", height=2000)
 
     # ==================== 서브 탭 4: 1:1 매치 프리뷰 & 승부 예측 ====================
-    with sub_prev:
-        st.caption("배당이 0.00이어도 '배트맨' 시트에서 자동 조회되며, 배트맨 + 해외 8개사 동일배당(±0.05) · 전술 상성 · 최종 픽 · 블로그 제목까지 한 번에 생성됩니다.")
+    elif active_subtab == SUBTAB_OPTIONS[3]:
+        st.caption("배당이 0.00이어도 '배트맨' 시트에서 자동 조회되며, 업체별 1:1 동일배당(±0.03) · 전술 상성 · 최종 픽 · 블로그 제목까지 한 번에 생성됩니다.")
 
         if "t8_round_rec_df" in st.session_state:
             df_r_cached = st.session_state["t8_round_rec_df"]
@@ -2497,6 +2563,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                         "home": rq["홈팀_실제명"], "away": rq["원정팀_실제명"],
                         "ou_line": rq["언오버기준"], "hc_line": rq["핸디기준"],
                         "bm_h": rq["홈배당"], "bm_d": rq["무배당"], "bm_a": rq["원정배당"],
+                        "ov_odds_dict": rq.get("ov_odds_dict", {}),
                         "league": rq["리그"], "date": rq["날짜"]
                     }
                     st.rerun()
@@ -2519,20 +2586,21 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
         p_bm_a = p_o5.number_input("원정 승배당(0=자동)", min_value=0.0, value=float(st.session_state.get("prev_bm_a", 0.0)), step=0.05, format="%.2f", key="prev_bm_a")
 
         if st.button(f"⚔️ [{p_home} vs {p_away}] 1:1 매치 프리뷰 & 승부 예측 생성", type="primary", use_container_width=True, key="btn_run_matchup_prev"):
-            with st.spinner(f"[{p_home} vs {p_away}] 포아송·배트맨/해외8개사 동일배당·전술 상성·최종 픽을 생성 중입니다..."):
-                bm_lookup, _, bm_hist, ov_hist = _build_odds_lookups_cached(spreadsheet_id, tuple(overseas_bookmakers))
+            with st.spinner(f"[{p_home} vs {p_away}] 포아송·업체별 1:1 동일배당(±0.03)·전술 상성·최종 픽을 생성 중입니다..."):
+                bm_lookup, _, bm_hist, ov_hist_by_bm = _build_odds_lookups_cached(spreadsheet_id, tuple(overseas_bookmakers))
                 logo_map = _load_drive_logo_map(LOGO_FOLDER_ID)
                 p_lg, p_dt = st.session_state.get("prev_meta", (sel_league, "-"))
                 prev_data = _build_matchup_preview_data(
-                    df_filtered, df_stats, p_home, p_away, bm_lookup, bm_hist, ov_hist, logo_map,
+                    df_filtered, df_stats, p_home, p_away, bm_lookup, bm_hist, ov_hist_by_bm, logo_map,
                     ou_line=float(p_ou), hc_line=float(p_hc),
                     bm_h=float(p_bm_h), bm_d=float(p_bm_d), bm_a=float(p_bm_a),
+                    ov_odds_dict=st.session_state.get("prev_ov_odds_dict", {}),
                     league_label=p_lg, date_label=p_dt, use_transparent_logo=True
                 )
-                st.session_state["t8_last_prev_v11"] = prev_data
+                st.session_state["t8_last_prev_v12"] = prev_data
 
-        if "t8_last_prev_v11" in st.session_state:
-            prev = st.session_state["t8_last_prev_v11"]
+        if "t8_last_prev_v12" in st.session_state:
+            prev = st.session_state["t8_last_prev_v12"]
             p_chart_uri, p_chart_png = _generate_matchup_chart_image(prev, theme_mode=theme_mode)
             prev["chart_uri"] = p_chart_uri
 
@@ -2544,7 +2612,6 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
             pm3.metric(f"⚡ {prev['ou_line']} 오버 / 핸디", f"오버 {po['ov_pct']}%", f"핸디({format_hc_label(prev['hc_line'])}) {po['hc_w_pct']}%")
             pm4.metric("💎 가치 배당(+EV)", prev["ev_badges"][0] if prev["ev_badges"] else "균형 구간", f"배당 {prev['bm_h']:.2f}/{prev['bm_d']:.2f}/{prev['bm_a']:.2f}")
 
-            # 📝 네이버 블로그 제목 & 해시태그 자동 생성 박스
             blog_titles, blog_tags = _build_blog_titles_and_tags(prev)
             with st.expander("📝 [자동 생성] 네이버 블로그 추천 제목 3안 & 해시태그 복사", expanded=True):
                 blog_txt = "\n".join([f"[제목 {i+1}] {t}" for i, t in enumerate(blog_titles)]) + f"\n\n[해시태그]\n{blog_tags}"
@@ -2556,4 +2623,4 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
             )
             with st.expander("⚔️ / 📋 [네이버 블로그/카페 전용] 1:1 매치 프리뷰 카드 복사 (추천 ⭐)", expanded=True):
                 prev_html = generate_naver_matchup_preview_infographic(prev, theme_mode=theme_mode)
-                render_clipboard_component(prev_html, f"t8_clip_prev_v11_{theme_mode}", height=1750)
+                render_clipboard_component(prev_html, f"t8_clip_prev_v12_{theme_mode}", height=1750)
