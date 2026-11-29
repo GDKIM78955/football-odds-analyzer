@@ -312,7 +312,6 @@ def _parse_outcome_code(r, res_col, hg_col, ag_col):
 @st.cache_data(ttl=300, show_spinner=False)
 def _build_odds_lookups_cached(spreadsheet_id, overseas_bookmakers_tuple):
     """배트맨 + 해외 8개사 배당 룩업 및 동일배당 역대 히스토리(방식 B 통합) 생성"""
-    # 경기내용 시트에서 결과(H/D/A) 보조 룩업 생성 (배당 시트에 결과 컬럼이 없을 때 보완)
     stats_res_by_dt, stats_res_by_sn = {}, {}
     df_st = load_sheet_data("경기내용", spreadsheet_id)
     if not df_st.empty and "홈팀" in df_st.columns and "원정팀" in df_st.columns:
@@ -643,7 +642,7 @@ def _compute_outlier_alerts(df_rank):
 
 
 def _load_round_scan_fixtures(spreadsheet_id):
-    """구글 시트 '라운드스캔' 탭에서 당일 경기 + 배당 + 핸디캡 + 언오버 기준점 자동 인식"""
+    """구글 시트 '라운드스캔' 탭에서 당일 경기 + 배트맨 배당 + 핸디캡 + 언오버 기준점 자동 인식"""
     df_rs = load_sheet_data("라운드스캔", spreadsheet_id)
     if df_rs.empty:
         df_rs = load_sheet_data("라운드 스캔", spreadsheet_id)
@@ -665,15 +664,31 @@ def _load_round_scan_fixtures(spreadsheet_id):
                 return c
         return None
 
-    hm_col = _find_col(["홈팀", "홈", "Home"], ["홈팀", "home"], ["배당", "핸디", "득점", "오버", "언더"])
-    aw_col = _find_col(["원정팀", "원정", "Away"], ["원정팀", "away"], ["배당", "핸디", "득점", "오버", "언더"])
+    hm_col = _find_col(["홈팀", "홈", "Home"], ["홈팀", "home"], ["배당", "핸디", "득점", "오버", "언더", "배트맨"])
+    aw_col = _find_col(["원정팀", "원정", "Away"], ["원정팀", "away"], ["배당", "핸디", "득점", "오버", "언더", "배트맨"])
     lg_col = _find_col(["리그명", "리그", "대회"], ["리그", "대회", "league"])
     dt_col = _find_col(["경기날짜", "날짜", "일시"], ["날짜", "일시", "시간", "date"])
     match_col = _find_col(["경기명", "대진", "매치"], ["경기명", "대진", "매치"])
 
-    h_odd_col = _find_col(["홈배당", "배당_홈", "해당_홈", "승배당", "홈승"], ["홈배당", "배당_홈", "해당_홈", "홈_승", "h_odds"], ["핸디", "언오버", "오버", "언더"])
-    d_odd_col = _find_col(["무배당", "배당_무", "해당_무", "무승부"], ["무배당", "배당_무", "해당_무", "d_odds"], ["핸디", "언오버"])
-    a_odd_col = _find_col(["원정배당", "배당_원", "해당_원", "패배당", "원정승"], ["원정배당", "배당_원", "해당_원", "원정_승", "a_odds"], ["핸디", "언오버", "오버", "언더"])
+    # 1순위: '배트맨'이 포함된 승/무/패(또는 홈/무/원) 컬럼 찾기
+    bm_cols = [c for c in cols if "배트맨" in c or "batman" in c.lower()]
+    bm_single_col = None
+    h_odd_col = next((c for c in bm_cols if any(k in c for k in ["홈", "승", "H", "h"]) and not any(x in c for x in ["핸디", "오버", "언더"])), None)
+    d_odd_col = next((c for c in bm_cols if any(k in c for k in ["무", "D", "d"]) and not any(x in c for x in ["핸디", "오버", "언더"])), None)
+    a_odd_col = next((c for c in bm_cols if any(k in c for k in ["원", "패", "A", "a"]) and not any(x in c for x in ["핸디", "오버", "언더"])), None)
+
+    # '배트맨' 단일 컬럼에 '1.85 / 3.40 / 4.20' 형태로 들어있는 경우 대비
+    if not (h_odd_col and a_odd_col) and bm_cols:
+        bm_single_col = bm_cols[0]
+
+    # 2순위: 일반 배당 컬럼명 탐색
+    if not h_odd_col:
+        h_odd_col = _find_col(["홈배당", "배당_홈", "해당_홈", "승배당", "홈승", "승"], ["홈배당", "배당_홈", "해당_홈", "홈_승", "h_odds"], ["핸디", "언오버", "오버", "언더"])
+    if not d_odd_col:
+        d_odd_col = _find_col(["무배당", "배당_무", "해당_무", "무승부", "무"], ["무배당", "배당_무", "해당_무", "d_odds"], ["핸디", "언오버"])
+    if not a_odd_col:
+        a_odd_col = _find_col(["원정배당", "배당_원", "해당_원", "패배당", "원정승", "패"], ["원정배당", "배당_원", "해당_원", "원정_승", "a_odds"], ["핸디", "언오버", "오버", "언더"])
+
     hc_col = _find_col(["핸디기준", "핸디캡", "핸디", "기준점_핸디", "HC"], ["핸디", "handicap", "hc"], ["배당", "승", "패", "무"])
     ou_col = _find_col(["언오버기준", "언오버", "기준점_언오버", "OU", "U/O"], ["언오버", "오버기준", "u/o", "ou"], ["배당", "오버배당", "언더배당"])
 
@@ -684,9 +699,17 @@ def _load_round_scan_fixtures(spreadsheet_id):
         if lg.lower() == "nan": lg = ""
         dt = str(r.get(dt_col, "")).strip() if dt_col else ""
         if dt.lower() == "nan": dt = ""
+
         bm_h = _to_float(r.get(h_odd_col), 0.0) if h_odd_col else 0.0
         bm_d = _to_float(r.get(d_odd_col), 0.0) if d_odd_col else 0.0
         bm_a = _to_float(r.get(a_odd_col), 0.0) if a_odd_col else 0.0
+
+        # 단일 셀('1.85 / 3.40 / 4.20' 등)에서 숫자 3개 자동 추출
+        if (bm_h < 1.01 or bm_a < 1.01) and bm_single_col:
+            nums = [float(x) for x in re.findall(r"\d+\.\d+", str(r.get(bm_single_col, "")))]
+            if len(nums) >= 3:
+                bm_h, bm_d, bm_a = nums[0], nums[1], nums[2]
+
         hc_line = _parse_line_float(r.get(hc_col), None) if hc_col else None
         ou_line = _parse_line_float(r.get(ou_col), None) if ou_col else None
         key = (hm, aw, lg)
@@ -2026,7 +2049,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
 
     # ==================== 서브 탭 2: 라운드스캔 경기 고도화 추천 ====================
     with sub_round:
-        st.caption("구글 시트 '라운드스캔' 탭의 당일 경기·배당·기준점을 자동 인식해 포아송 + 배트맨/해외 8개사 동일배당을 교차 분석합니다.")
+        st.caption("구글 시트 '라운드스캔' 탭의 당일 경기·배트맨 배당·기준점을 자동 인식해 포아송 + 배트맨/해외 8개사 동일배당을 교차 분석합니다.")
         if st.button("🎯 '라운드스캔' 시트 경기 자동 불러오기 & 동일배당 연계 추천 분석", type="primary", use_container_width=True, key="btn_run_round_rec"):
             with st.spinner("라운드스캔 경기 + 포아송 + 배트맨/해외 8개사 동일배당을 교차 분석 중입니다..."):
                 fixtures, rs_cols = _load_round_scan_fixtures(spreadsheet_id)
