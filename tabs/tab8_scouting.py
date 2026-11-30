@@ -289,8 +289,8 @@ def _extract_bm_cols(df_norm):
     hm_col = next((c for c in cols if "홈팀" in c), cols[3] if len(cols) > 3 else None)
     aw_col = next((c for c in cols if "원정팀" in c), cols[4] if len(cols) > 4 else None)
     res_col = next((c for c in cols if any(k in c for k in ["결과", "승무패", "Result"])), None)
-    hg_col = next((c for c in cols if any(k in c for k in ["홈득점", "홈_득점", "홈골", "득점_홈"])), None)
-    ag_col = next((c for c in cols if any(k in c for k in ["원정득점", "원정_득점", "원정골", "득점_원"])), None)
+    hg_col = next((c for c in cols if any(k in c for k in ["홈득점", "홈_득점", "홈골", "득점_홈", "홈스코어", "홈점수", "홈_스코어"]) and "전반" not in c and "후반" not in c), None)
+    ag_col = next((c for c in cols if any(k in c for k in ["원정득점", "원정_득점", "원정골", "득점_원", "원정스코어", "원정점수", "원정_스코어"]) and "전반" not in c and "후반" not in c), None)
     return sn_col, dt_col, hm_col, aw_col, h_col, d_col, a_col, res_col, hg_col, ag_col
 
 
@@ -395,12 +395,15 @@ def _lookup_odds(lookup_tuple, norm_dt, sn, hm, aw):
 
 
 def _query_same_odds_stats(hist_rows, target_h, target_d, target_a, tol=SAME_ODDS_TOL):
-    """단일 업체 시트에서 유사 배당(±0.03) 역대 승/무/패 통계 산출"""
+    """단일 업체 시트에서 유사 배당(±0.03, 소수점 오차 보정) 역대 승/무/패 통계 산출"""
     if not hist_rows or target_h < 1.01 or target_a < 1.01:
         return None
+    eps_tol = tol + 1e-6
     matched = [
         oc for (hv, dv, av, oc) in hist_rows
-        if abs(hv - target_h) <= tol and abs(av - target_a) <= tol and (target_d < 1.01 or abs(dv - target_d) <= tol)
+        if abs(hv - target_h) <= eps_tol
+        and abs(av - target_a) <= eps_tol
+        and (target_d < 1.01 or abs(dv - target_d) <= eps_tol)
     ]
     if not matched:
         return None
