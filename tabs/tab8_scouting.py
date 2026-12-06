@@ -2410,6 +2410,147 @@ def generate_naver_cafe_category_infographic(df_cat, title, subtitle, cols_meta,
     </div>
     """
 
+
+def generate_naver_blog_round_rec_table_html(df_rec):
+    """[2번 탭 · 네이버 블로그 저품질 방지용] 이번 라운드 추천 빅매치 순수 HTML 표 + 초보자 설명서"""
+    rows_html = ""
+    for i, (_, r) in enumerate(df_rec.head(15).iterrows(), 1):
+        bg = "#ffffff" if i % 2 == 1 else "#f9fafb"
+        ev_txt = r.get("가치배당(+EV)", "-")
+        sig_txt = r.get("배당시그널", "-")
+        mgn_txt = r.get("환급마진", "-")
+        ev_fg = "#047857" if ev_txt != "-" else "#4b5563"
+        rows_html += f"""
+        <tr>
+            <td style="padding: 8px 5px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 13px; font-weight: 700; text-align: center;">{i}</td>
+            <td style="padding: 8px 6px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 12px; color: #4b5563; text-align: center;">{r['리그']}</td>
+            <td style="padding: 8px 8px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 13px; color: #111827; text-align: left;"><b>{r['경기']}</b><br><span style="font-size: 11.5px; color: #1d4ed8;">{r['추천태그']}</span></td>
+            <td style="padding: 8px 6px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 12px; color: #111827; text-align: center;">{r['예상스코어']}<br><span style="font-size: 11px; color: #6b7280;">{r.get('동일배당(±0.03)', '-')}</span></td>
+            <td style="padding: 8px 6px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 12px; font-weight: 700; color: {ev_fg}; text-align: center;">{ev_txt}<br><span style="font-size: 11px; font-weight: 600; color: #b45309;">{sig_txt} · {mgn_txt}</span></td>
+        </tr>
+        """
+
+    return f"""
+    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; color: #111827; background-color: #ffffff; padding: 12px;">
+        <h3 style="margin: 0 0 4px 0; font-size: 18px; color: #111827;">🎯 이번 라운드 주목할 빅매치 &amp; 가치 배당 TOP {min(15, len(df_rec))}</h3>
+        <p style="margin: 0 0 12px 0; font-size: 12.5px; color: #4b5563;">포아송 승부 예측 · 배트맨/해외 8개사 동일배당(±0.03) · 환급마진 · 가치배당(+EV) 교차 분석</p>
+        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; border: 1px solid #d1d5db;">
+            <thead>
+                <tr>
+                    <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">순위</th>
+                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">리그</th>
+                    <th style="padding: 8px 8px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: left;">대진 &amp; 포인트</th>
+                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">포아송 예측 &amp; 동일배당(±0.03)</th>
+                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">가치배당(+EV) &amp; 환급마진</th>
+                </tr>
+            </thead>
+            <tbody>{rows_html}</tbody>
+        </table>
+        <div style="margin-top: 14px; padding: 12px 14px; background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 12.5px; color: #374151; line-height: 1.8;">
+            <div style="font-weight: 800; color: #111827; margin-bottom: 4px;">📖 처음 보시는 분들을 위한 지표 쉬운 설명서</div>
+            ① <b>포아송 예측 &amp; 동일배당(±0.03):</b> 양 팀 기대득점(xG)으로 계산한 예상 스코어와, 과거 유사 배당(±0.03)에서 실제로 터진 승·무·패 비율입니다.<br>
+            ② <b>가치배당(+EV) &amp; 꿀마진:</b> 데이터 확률 대비 배트맨 배당이 후하게 책정된(+EV) 경기와 배트맨 환급률이 유독 높은(꿀마진) 경기를 표시합니다.<br>
+            ③ <b>무승부 유력:</b> 양 팀 무승부 비율이 높고 기대득점 합계가 낮아 0:0·1:1 접전 가능성이 큰 경기입니다.
+        </div>
+    </div>
+    """
+
+
+def generate_naver_blog_league_dna_table_html(df_dna, season, comp_type):
+    """[5번 탭 · 네이버 블로그 저품질 방지용] 리그별 DNA 비교 순수 HTML 표 + 초보자 설명서"""
+    rows_html = ""
+    for i, (_, r) in enumerate(df_dna.iterrows(), 1):
+        bg = "#ffffff" if i % 2 == 1 else "#f9fafb"
+        ov_fg = "#dc2626" if r["2.5오버율"] >= 55 else ("#1d4ed8" if r["2.5오버율"] <= 45 else "#111827")
+        fav_num = float(r.get("_fav_num", 0.0))
+        fav_fg = "#047857" if fav_num >= 68 else ("#dc2626" if (0 < fav_num <= 52) else "#374151")
+        rows_html += f"""
+        <tr>
+            <td style="padding: 8px 8px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 13px; color: #111827; text-align: left;"><b>{r['리그명']}</b><br><span style="font-size: 11.5px; color: #b45309;">{r['리그 성향']}</span></td>
+            <td style="padding: 8px 5px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 12.5px; color: #4b5563; text-align: center;">{r['경기수']}전</td>
+            <td style="padding: 8px 5px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 13px; font-weight: 700; color: #111827; text-align: center;">{r['평균득점']}골</td>
+            <td style="padding: 8px 5px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 12px; color: #374151; text-align: center;">홈 {r['홈승률']}% · 무 {r['무승부율']}% · 원 {r['원정승률']}%</td>
+            <td style="padding: 8px 5px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 13px; font-weight: 700; color: {ov_fg}; text-align: center;">{r['2.5오버율']}%</td>
+            <td style="padding: 8px 5px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 12.5px; color: #111827; text-align: center;">{r['전반0.5오버']}% / {r['BTTS']}%</td>
+            <td style="padding: 8px 5px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 12.5px; font-weight: 700; color: {fav_fg}; text-align: center;">{r['정배(≤1.7)적중']}</td>
+        </tr>
+        """
+
+    return f"""
+    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; color: #111827; background-color: #ffffff; padding: 12px;">
+        <h3 style="margin: 0 0 4px 0; font-size: 18px; color: #111827;">🌍 주요 리그별 득점·승무패·정배 신뢰도 DNA 비교표</h3>
+        <p style="margin: 0 0 12px 0; font-size: 12.5px; color: #4b5563;">{season} · {comp_type} 기준 · 리그별 다득점·무승부·정배(≤1.7) 적중 성향 한눈에 비교</p>
+        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; border: 1px solid #d1d5db;">
+            <thead>
+                <tr>
+                    <th style="padding: 8px 8px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: left;">리그명 &amp; 성향</th>
+                    <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">표본</th>
+                    <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">평균득점</th>
+                    <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">홈 / 무 / 원 비율</th>
+                    <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">2.5 오버</th>
+                    <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">전반0.5↑ / BTTS</th>
+                    <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">정배(≤1.7) 적중</th>
+                </tr>
+            </thead>
+            <tbody>{rows_html}</tbody>
+        </table>
+        <div style="margin-top: 14px; padding: 12px 14px; background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 12.5px; color: #374151; line-height: 1.8;">
+            <div style="font-weight: 800; color: #111827; margin-bottom: 4px;">📖 처음 보시는 분들을 위한 지표 쉬운 설명서</div>
+            ① <b>2.5 오버율 &amp; BTTS:</b> 경기 합산 3골 이상 나온 비율(2.5 오버)과 양 팀 모두 골을 넣은 비율(BTTS)입니다.<br>
+            ② <b>전반 0.5 오버:</b> 전반전 45분 안에 최소 1골 이상 터진 경기 비율로, 초반 흐름이 빠른 리그를 가려냅니다.<br>
+            ③ <b>정배(≤1.7) 적중:</b> 배트맨 1.70 이하 정배 팀이 실제로 승리한 비율입니다. 높으면 정배 신뢰 리그, 낮으면 이변이 잦은 리그입니다.
+        </div>
+    </div>
+    """
+
+
+def generate_naver_blog_odds_bands_table_html(df_bands, league_label, season):
+    """[5번 탭 · 네이버 블로그 저품질 방지용] 배당 구간별 ROI & 함정 배당 순수 HTML 표 + 초보자 설명서"""
+    rows_html = ""
+    for i, (_, r) in enumerate(df_bands.iterrows(), 1):
+        bg = "#ffffff" if i % 2 == 1 else "#f9fafb"
+        roi_num = float(r.get("_roi_num", 0.0))
+        roi_fg = "#047857" if roi_num >= 0 else "#dc2626"
+        note_s = str(r.get("구간 판정", ""))
+        note_fg = "#047857" if "수익" in note_s else ("#dc2626" if ("함정" in note_s or "손실" in note_s) else "#4b5563")
+        rows_html += f"""
+        <tr>
+            <td style="padding: 8px 6px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 13px; font-weight: 700; text-align: center;">{i}</td>
+            <td style="padding: 8px 8px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 13px; font-weight: 700; color: #111827; text-align: left;">{r['리그명']}</td>
+            <td style="padding: 8px 6px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 13px; color: #111827; text-align: center;">{r['배당 구간']}</td>
+            <td style="padding: 8px 6px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 12.5px; color: #4b5563; text-align: center;">{r['표본수']}</td>
+            <td style="padding: 8px 6px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 13px; font-weight: 700; color: #1d4ed8; text-align: center;">{r['적중률']}</td>
+            <td style="padding: 8px 6px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 13px; font-weight: 800; color: {roi_fg}; text-align: center;">{r['ROI']}</td>
+            <td style="padding: 8px 6px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 12.5px; font-weight: 700; color: {note_fg}; text-align: center;">{note_s}</td>
+        </tr>
+        """
+
+    return f"""
+    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; color: #111827; background-color: #ffffff; padding: 12px;">
+        <h3 style="margin: 0 0 4px 0; font-size: 18px; color: #111827;">💰 배트맨 배당 구간별 수익률(ROI) &amp; 함정 배당 분석 ({league_label})</h3>
+        <p style="margin: 0 0 12px 0; font-size: 12.5px; color: #4b5563;">{season} 기준 · 초정배(≤1.40)부터 역배(&gt;3.00)까지 실제 적중률과 누적 수익률(ROI) 비교</p>
+        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; border: 1px solid #d1d5db;">
+            <thead>
+                <tr>
+                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">순위</th>
+                    <th style="padding: 8px 8px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: left;">리그명</th>
+                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">배당 구간</th>
+                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">표본수</th>
+                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">적중률</th>
+                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">ROI</th>
+                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">구간 판정</th>
+                </tr>
+            </thead>
+            <tbody>{rows_html}</tbody>
+        </table>
+        <div style="margin-top: 14px; padding: 12px 14px; background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 12.5px; color: #374151; line-height: 1.8;">
+            <div style="font-weight: 800; color: #111827; margin-bottom: 4px;">📖 처음 보시는 분들을 위한 지표 쉬운 설명서</div>
+            ① <b>ROI(수익률):</b> 해당 배당 구간에 매번 동일 금액을 베팅했을 때의 누적 수익률입니다. (+)면 장기적으로 수익이 나는 꿀구간입니다.<br>
+            ② <b>정배 함정 주의:</b> 초정배(≤1.40) 구간인데도 실제 적중률이 65% 미만으로 떨어져, 배당 대비 리스크가 큰 리그·구간을 뜻합니다.
+        </div>
+    </div>
+    """
+
 # ==================== PART 2 끝 (엔터 1번 후 PART 3 붙여넣기) ====================
 # ==================== PART 3 시작 ====================
 
@@ -2888,7 +3029,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                         cafe_ig_html = generate_naver_cafe_category_infographic(df_cat, c_title, c_sub, c_cols, c_guides, theme_mode=theme_mode)
                         render_clipboard_component(cafe_ig_html, f"t8_clip_cafe_cat_{sel_export_cat}_{sel_export_n}_{theme_mode}", height=calc_h + 40)
 
-    # ==================== 서브 탭 2: 라운드스캔 경기 고도화 추천 (+ [C] 무승부 필터 · [H] 환급마진) ====================
+    # ==================== 서브 탭 2: 라운드스캔 경기 고도화 추천 (+ [C] 무승부 필터 · [H] 환급마진 · 블로그/카페 출력) ====================
     elif active_subtab == SUBTAB_OPTIONS[1]:
         st.caption("구글 시트 '라운드스캔' 탭의 당일 경기·배당·기준점을 읽어 포아송 + 동일배당(±0.03) + 배당 괴리 + 무승부 특화[C] + 환급마진[H]을 교차 분석합니다.")
         if st.button("🎯 '라운드스캔' 시트 경기 자동 불러오기 & 동일배당(±0.03) 연계 추천 분석", type="primary", use_container_width=True, key="btn_run_round_rec"):
@@ -2962,7 +3103,12 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                         }
                         st.rerun()
 
-                with st.expander("📋 [네이버 블로그/카페 전용] 이번 라운드 추천 빅매치 TOP 표 복사", expanded=False):
+                st.markdown("---")
+                with st.expander("📝 [네이버 블로그 전용 · 저품질 방지] 이번 라운드 추천 빅매치 순수 텍스트 표 + 초보자 설명서 복사", expanded=False):
+                    rec_blog_html = generate_naver_blog_round_rec_table_html(df_view)
+                    render_clipboard_component(rec_blog_html, f"t8_clip_rec_blog_{len(df_view)}", height=min(860, 280 + min(15, len(df_view)) * 46))
+
+                with st.expander("🖼️ [네이버 카페 전용 · PNG 저장] 이번 라운드 추천 빅매치 TOP 인포그래픽", expanded=False):
                     rec_html = generate_naver_round_rec_infographic(df_view, theme_mode=theme_mode)
                     render_clipboard_component(rec_html, f"t8_clip_rec_{theme_mode}", height=min(760, 220 + min(10, len(df_view)) * 52))
 
@@ -3419,7 +3565,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                 prev_html = generate_naver_matchup_preview_infographic(prev, theme_mode=theme_mode)
                 render_clipboard_component(prev_html, f"t8_clip_prev_v15_{theme_mode}", height=1880)
 
-    # ==================== 서브 탭 5: 리그별 DNA 대시보드 + [4번] 배당 구간별 ROI & 함정 분석 ====================
+    # ==================== 서브 탭 5: 리그별 DNA 대시보드 + [4번] 배당 구간별 ROI & 함정 분석 (+ 블로그/카페 출력) ====================
     elif active_subtab == SUBTAB_OPTIONS[4]:
         st.caption("시즌·대회 필터 기준으로 리그별 DNA 비교표와 배트맨 배당 구간별(초정배~역배) 실제 적중률·ROI·함정 구간을 분석합니다.")
         d_c1, d_c2 = st.columns([1.2, 2.8])
@@ -3435,6 +3581,8 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
         if "t8_league_dna_df" in st.session_state:
             df_dna = st.session_state["t8_league_dna_df"]
             df_bands = st.session_state.get("t8_league_bands_df", pd.DataFrame())
+            dna_sn, dna_ct = st.session_state.get("t8_league_dna_meta", (sel_season, sel_comp_type))
+
             if df_dna.empty:
                 st.info("💡 최소 경기 수 조건을 만족하는 리그가 없습니다.")
             else:
@@ -3443,7 +3591,16 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                 df_dna_disp.index = range(1, len(df_dna_disp) + 1)
                 st.dataframe(df_dna_disp, use_container_width=True)
 
+                with st.expander("📝 [네이버 블로그 전용 · 저품질 방지] 리그별 DNA 비교 순수 텍스트 표 + 초보자 설명서 복사", expanded=False):
+                    dna_blog_html = generate_naver_blog_league_dna_table_html(df_dna, dna_sn, dna_ct)
+                    render_clipboard_component(dna_blog_html, f"t8_clip_dna_blog_{len(df_dna)}", height=min(980, 280 + len(df_dna) * 46))
+
+                with st.expander("🖼️ [네이버 카페 전용 · PNG 저장] 리그별 DNA 비교표 인포그래픽", expanded=False):
+                    dna_html = generate_naver_league_dna_infographic(df_dna, dna_sn, dna_ct, theme_mode=theme_mode)
+                    render_clipboard_component(dna_html, f"t8_clip_dna_{theme_mode}", height=min(920, 240 + len(df_dna) * 46))
+
                 # [4번 기능] 배당 구간별 수익률(ROI) & 함정 배당 분석
+                st.markdown("---")
                 with st.expander("💰 [4번] 리그별 배트맨 배당 구간별 수익률(ROI) & 함정 배당 분석", expanded=True):
                     if df_bands.empty:
                         st.info("배당 매칭 표본(구간별 5건 이상)이 충분하지 않습니다.")
@@ -3456,9 +3613,8 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                         df_b_disp.index = range(1, len(df_b_disp) + 1)
                         st.dataframe(df_b_disp, use_container_width=True)
 
-                dna_sn, dna_ct = st.session_state.get("t8_league_dna_meta", (sel_season, sel_comp_type))
-                with st.expander("📋 [네이버 블로그/카페 전용] 리그별 DNA 비교표 인포그래픽 복사", expanded=False):
-                    dna_html = generate_naver_league_dna_infographic(df_dna, dna_sn, dna_ct, theme_mode=theme_mode)
-                    render_clipboard_component(dna_html, f"t8_clip_dna_{theme_mode}", height=min(920, 240 + len(df_dna) * 46))
+                        st.markdown(f"**📝 [네이버 블로그 전용 · 저품질 방지] 배당 구간별 ROI & 함정 배당 ({sel_b_lg}) 순수 텍스트 표 복사**")
+                        bands_blog_html = generate_naver_blog_odds_bands_table_html(df_b_view, sel_b_lg, dna_sn)
+                        render_clipboard_component(bands_blog_html, f"t8_clip_bands_blog_{sel_b_lg}", height=min(920, 260 + len(df_b_view) * 38))
 
 # ==================== PART 3 끝 ====================
