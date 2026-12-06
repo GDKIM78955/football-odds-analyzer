@@ -1149,6 +1149,8 @@ def _analyze_round_matchups(fixtures, df_rank, bm_lookup, spreadsheet_id, overse
 
 
 # ==================== PART 1 끝 (엔터 1번 후 PART 2 붙여넣기) ====================
+# ==================== PART 2 시작 ====================
+
 def generate_naver_power_ranking_infographic(df_top, season, league, sort_label, theme_mode="dark"):
     """네이버 블로그/카페용 전체 팀 파워 랭킹 TOP N 인포그래픽 HTML (순위 변동 포함)"""
     is_dark = (theme_mode == "dark")
@@ -2074,7 +2076,343 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
     return html
 
 
+CATEGORY_RANK_OPTIONS = [
+    "🏆 종합 파워 랭킹",
+    "💣 정배(≤1.7) 지뢰 팀",
+    "👹 역배(≥2.8) 도깨비 팀",
+    "📈 최근 5경기 폼 급상승 팀",
+    "📉 최근 5경기 폼 급락 팀",
+    "💪 마핸(-1.0) 대승 머신",
+    "🛡️ 플핸(+1.0) 철벽 방어 팀",
+    "🏠 극단적 안방 여포 팀",
+    "🚗 원정 깡패 팀",
+]
+
+
+def _get_category_ranking_bundle(df_rank, cat_key, top_n, season, league):
+    """9개 분야별 TOP N 데이터프레임 + 제목/부제 + 컬럼 정의 + 초보자 설명서 반환"""
+    meta = f"{season} · {league}"
+
+    if cat_key == "🏆 종합 파워 랭킹":
+        sub = df_rank.sort_values(by=["종합점수", "xGD"], ascending=False).head(top_n).copy()
+        cols = [
+            ("변동", "변동", "center", "delta"),
+            ("팀명", "팀명 (리그)", "left", "team_lg"),
+            ("등급", "등급", "center", "grade"),
+            ("종합점수", "종합점수", "center", "blue"),
+            ("전적", "전적 (승률)", "center", "rec_win"),
+            ("최근5경기", "최근 5전", "center", "bold"),
+            ("xGD", "xGD", "center", "sign_blue"),
+            ("ROI", "승 ROI", "center", "sign_green"),
+        ]
+        title = f"종합 파워 랭킹 TOP {len(sub)}"
+        subtitle = f"{meta} · 6각형 종합 지수 기준 · 직전 라운드 대비 순위 변동(▲/▼) 반영"
+        guides = [
+            "① <b>종합점수 &amp; 등급:</b> 공격(ATK)·수비(DEF)·주도(CTL)·결정(FIN)·멘탈(MNT)·가치(VAL) 6개 지표를 100점 만점으로 합산한 전력 등급입니다.",
+            "② <b>xGD(기대득실차):</b> 경기당 기대득점(xG)에서 기대실점(xGA)을 뺀 값으로, (+)가 클수록 경기 내용을 압도하는 강팀입니다.",
+            "③ <b>승 ROI(배당 수익률):</b> 매 경기 해당 팀 승리에 동일 금액을 베팅했을 때의 누적 수익률입니다. (+)는 배당 효자 팀, (-)는 거품 팀을 뜻합니다."
+        ]
+
+    elif cat_key == "💣 정배(≤1.7) 지뢰 팀":
+        sub = df_rank[df_rank["_fav_mine_pct"] >= 0].sort_values(by=["_fav_mine_pct", "_fav_n"], ascending=False).head(top_n).copy()
+        cols = [
+            ("팀명", "팀명 (리그)", "left", "team_lg"),
+            ("등급", "등급", "center", "grade"),
+            ("_fav_n", "정배 경기", "center", "cnt_g"),
+            ("_fav_mine_pct", "미적중률", "center", "pct_red"),
+            ("전적", "시즌 전적", "center", "text"),
+            ("최근5경기", "최근 5전", "center", "bold"),
+            ("ROI", "승 ROI", "center", "sign_green"),
+        ]
+        title = f"정배(≤1.7) 지뢰 팀 TOP {len(sub)}"
+        subtitle = f"{meta} · 배트맨 1.70 이하 정배를 받고도 무승부·패배로 미끄러진 비율 순 (2경기 이상)"
+        guides = [
+            "① <b>정배(≤1.7)란?</b> 배트맨 기준 승리 배당이 1.70 이하로 책정되어 시장에서 승리가 유력하다고 평가받은 경기입니다.",
+            "② <b>미적중률:</b> 정배를 받고도 이기지 못한(무승부 또는 패배) 비율입니다. 수치가 높을수록 단통 정배 공략 시 주의해야 할 '지뢰 팀'입니다.",
+            "③ <b>활용 팁:</b> 미적중률이 높고 승 ROI가 마이너스(-)인 팀은 이름값 대비 승률이 떨어지므로 플핸·무승부 보험을 고려하는 것이 안전합니다."
+        ]
+
+    elif cat_key == "👹 역배(≥2.8) 도깨비 팀":
+        sub = df_rank[df_rank["_dog_pts_pct"] >= 0].sort_values(by=["_dog_pts_pct", "_dog_n"], ascending=False).head(top_n).copy()
+        cols = [
+            ("팀명", "팀명 (리그)", "left", "team_lg"),
+            ("등급", "등급", "center", "grade"),
+            ("_dog_n", "역배 경기", "center", "cnt_g"),
+            ("_dog_pts_pct", "승점획득률", "center", "pct_green"),
+            ("전적", "시즌 전적", "center", "text"),
+            ("최근5경기", "최근 5전", "center", "bold"),
+            ("ROI", "승 ROI", "center", "sign_green"),
+        ]
+        title = f"역배(≥2.8) 도깨비 팀 TOP {len(sub)}"
+        subtitle = f"{meta} · 배트맨 2.80 이상 역배 상황에서 승점(승/무)을 따낸 비율 순 (2경기 이상)"
+        guides = [
+            "① <b>역배(≥2.8)란?</b> 배트맨 승리 배당 2.80 이상으로 약체 평가를 받았던 경기입니다.",
+            "② <b>승점획득률:</b> 열세 예측을 깨고 실제로 승리하거나 무승부를 거둔 비율입니다. 높을수록 강팀 상대로 고춧가루를 잘 뿌리는 '도깨비 팀'입니다.",
+            "③ <b>활용 팁:</b> 도깨비 팀이 상위권 강팀을 만날 때는 강팀 일반 승 단통보다 도깨비 팀 +1.0 플핸 승 또는 무승부 이변을 노려볼 가치가 있습니다."
+        ]
+
+    elif cat_key == "📈 최근 5경기 폼 급상승 팀":
+        sub = df_rank.sort_values(by=["_form_xgd_delta", "_r5_xgd"], ascending=False).head(top_n).copy()
+        cols = [
+            ("팀명", "팀명 (리그)", "left", "team_lg"),
+            ("등급", "등급", "center", "grade"),
+            ("xGD", "시즌 xGD", "center", "sign_blue"),
+            ("_r5_xgd", "최근 5전 xGD", "center", "sign_blue"),
+            ("_form_xgd_delta", "상승폭", "center", "sign_green_plain"),
+            ("최근5경기", "최근 5전", "center", "bold"),
+            ("ROI", "승 ROI", "center", "sign_green"),
+        ]
+        title = f"최근 5경기 폼 급상승 팀 TOP {len(sub)}"
+        subtitle = f"{meta} · 시즌 평균 xGD 대비 최근 5경기 경기력(xGD) 상승폭 순"
+        guides = [
+            "① <b>시즌 xGD vs 최근 5전 xGD:</b> 시즌 전체 평균 경기력과 최근 5경기 경기력을 비교한 수치입니다.",
+            "② <b>상승폭(+):</b> 최근 5경기 동안 찬스 창출이 늘고 실점 위기가 줄어 경기력이 수직 상승하고 있다는 신호입니다.",
+            "③ <b>활용 팁:</b> 아직 리그 순위표에는 반영되지 않았더라도 최근 폼이 급상승한 팀은 배당 대비 가치(+EV)가 높게 나오는 경우가 많습니다."
+        ]
+
+    elif cat_key == "📉 최근 5경기 폼 급락 팀":
+        sub = df_rank.sort_values(by=["_form_xgd_delta", "_r5_xgd"], ascending=True).head(top_n).copy()
+        cols = [
+            ("팀명", "팀명 (리그)", "left", "team_lg"),
+            ("등급", "등급", "center", "grade"),
+            ("xGD", "시즌 xGD", "center", "sign_blue"),
+            ("_r5_xgd", "최근 5전 xGD", "center", "sign_blue"),
+            ("_form_xgd_delta", "하락폭", "center", "sign_red_plain"),
+            ("최근5경기", "최근 5전", "center", "bold"),
+            ("ROI", "승 ROI", "center", "sign_green"),
+        ]
+        title = f"최근 5경기 폼 급락 팀 TOP {len(sub)}"
+        subtitle = f"{meta} · 시즌 평균 xGD 대비 최근 5경기 경기력(xGD) 하락폭 순"
+        guides = [
+            "① <b>하락폭(-):</b> 시즌 초반에 비해 최근 5경기 공수 밸런스가 급격히 무너졌다는 경고 신호입니다.",
+            "② <b>주의 포인트:</b> 주축 부상, 체력 저하, 전술 노출 등으로 경기력이 떨어진 상태이므로 과거 순위만 보고 정배를 믿어서는 안 됩니다.",
+            "③ <b>활용 팁:</b> 최근 5전 xGD가 마이너스(-)로 돌아선 상위권 팀은 이변의 희생양이 될 확률이 높습니다."
+        ]
+
+    elif cat_key == "💪 마핸(-1.0) 대승 머신":
+        sub = df_rank.sort_values(by=["_mh_win_pct", "경기"], ascending=False).head(top_n).copy()
+        cols = [
+            ("팀명", "팀명 (리그)", "left", "team_lg"),
+            ("등급", "등급", "center", "grade"),
+            ("경기", "경기수", "center", "cnt_g"),
+            ("_mh_wins", "대승 횟수", "center", "cnt_t"),
+            ("_mh_win_pct", "마핸(-1.0) 승률", "center", "pct_blue"),
+            ("평균득점", "평균 득점", "center", "goal"),
+            ("평균실점", "평균 실점", "center", "text"),
+        ]
+        title = f"마핸(-1.0) 대승 머신 TOP {len(sub)}"
+        subtitle = f"{meta} · 2골 차 이상 완승(마이너스 핸디캡 -1.0 적중) 비율 순"
+        guides = [
+            "① <b>마핸(-1.0) 승률이란?</b> 단순히 이긴 경기가 아니라, 상대를 <b>2골 차 이상</b>으로 완벽하게 제압한 경기 비율입니다.",
+            "② <b>활용 팁:</b> 일반 승 배당이 너무 낮을 때(1.2~1.4배), 마핸 승률이 높고 평균 득점이 뛰어난 팀을 골라 -1.0 핸디승으로 배당을 끌어올릴 수 있습니다."
+        ]
+
+    elif cat_key == "🛡️ 플핸(+1.0) 철벽 방어 팀":
+        sub = df_rank.sort_values(by=["_ph_def_pct", "경기"], ascending=False).head(top_n).copy()
+        cols = [
+            ("팀명", "팀명 (리그)", "left", "team_lg"),
+            ("등급", "등급", "center", "grade"),
+            ("경기", "경기수", "center", "cnt_g"),
+            ("_ph_def", "방어 횟수", "center", "cnt_t"),
+            ("_ph_def_pct", "플핸(+1.0) 방어율", "center", "pct_green"),
+            ("평균실점", "평균 실점", "center", "text"),
+            ("최근5경기", "최근 5전", "center", "bold"),
+        ]
+        title = f"플핸(+1.0) 철벽 방어 팀 TOP {len(sub)}"
+        subtitle = f"{meta} · 승리·무승부 및 1골 차 이내 석패(2골 차 이상 대패 없음) 비율 순"
+        guides = [
+            "① <b>플핸(+1.0) 방어율이란?</b> 이기거나 비긴 경기 + 패배하더라도 1골 차 이내로 끈질기게 버틴 경기 비율입니다.",
+            "② <b>활용 팁:</b> 2골 차 이상 무너지는 경우가 거의 없는 끈적한 팀들이므로, 강팀 원정에서도 +1.0 플핸 승/무 방어 픽으로 활용하기 좋습니다."
+        ]
+
+    elif cat_key == "🏠 극단적 안방 여포 팀":
+        sub = df_rank[df_rank["_h_ppg"].notna() & df_rank["_a_ppg"].notna()].sort_values(by="_ha_ppg_diff", ascending=False).head(top_n).copy()
+        cols = [
+            ("팀명", "팀명 (리그)", "left", "team_lg"),
+            ("등급", "등급", "center", "grade"),
+            ("_h_ppg", "홈 PPG", "center", "ppg_blue"),
+            ("_a_ppg", "원정 PPG", "center", "ppg_red"),
+            ("_ha_ppg_diff", "홈-원정 격차", "center", "sign_green_plain"),
+            ("전적", "시즌 전적", "center", "text"),
+            ("최근5경기", "최근 5전", "center", "bold"),
+        ]
+        title = f"극단적 안방 여포 팀 TOP {len(sub)}"
+        subtitle = f"{meta} · 홈 경기당 승점(PPG)이 원정보다 압도적으로 높은 팀 순 (홈/원정 각 2경기↑)"
+        guides = [
+            "① <b>PPG(경기당 승점):</b> 승 3점, 무 1점, 패 0점을 경기 수로 나눈 값입니다(최대 3.0점).",
+            "② <b>안방 여포 특징:</b> 홈에서는 강팀처럼 싸우지만 원정만 떠나면 경기력이 급락하는 유형입니다.",
+            "③ <b>활용 팁:</b> 이 목록에 있는 팀이 <b>홈 경기</b>를 치를 때는 과감하게 신뢰하되, <b>원정 경기</b>에서는 정배라도 반드시 의심해야 합니다."
+        ]
+
+    else:  # "🚗 원정 깡패 팀"
+        sub = df_rank[df_rank["_h_ppg"].notna() & df_rank["_a_ppg"].notna()].sort_values(by="_ha_ppg_diff", ascending=True).head(top_n).copy()
+        cols = [
+            ("팀명", "팀명 (리그)", "left", "team_lg"),
+            ("등급", "등급", "center", "grade"),
+            ("_h_ppg", "홈 PPG", "center", "text"),
+            ("_a_ppg", "원정 PPG", "center", "ppg_blue"),
+            ("_ha_ppg_diff", "홈-원정 격차", "center", "sign_blue"),
+            ("전적", "시즌 전적", "center", "text"),
+            ("최근5경기", "최근 5전", "center", "bold"),
+        ]
+        title = f"원정 깡패 팀 TOP {len(sub)}"
+        subtitle = f"{meta} · 원정 경기당 승점(PPG)이 홈보다 오히려 높은 팀 순 (홈/원정 각 2경기↑)"
+        guides = [
+            "① <b>원정 깡패 특징:</b> 원정에서 수비 후 역습 전술이 잘 먹혀 홈보다 원정 승점이 더 높은 유형입니다.",
+            "② <b>활용 팁:</b> 원정 경기라는 이유만으로 배당이 높게(역배/중배당) 책정되는 경우가 많아 고배당 공략 시 매우 유용합니다."
+        ]
+
+    return sub.reset_index(drop=True), title, subtitle, cols, guides
+
+
+def _fmt_cat_cell(r, col_key, fmt_type, p):
+    """분야별 표 셀 포맷팅 공용 헬퍼"""
+    v = r.get(col_key, "-")
+    if fmt_type == "team_lg":
+        return f"<b>{r['팀명']}</b> <span style='font-size: 11px; color: {p['sub']};'>({r['리그']})</span>", p["txt"]
+    if fmt_type == "grade":
+        return f"<span style='background-color: {r['등급색']}; color: #0f172a; font-weight: 900; padding: 2px 7px; border-radius: 5px; font-size: 12px;'>{v}</span>", p["txt"]
+    if fmt_type == "delta":
+        s = str(v)
+        fg = p["green"] if s.startswith("▲") else (p["red"] if s.startswith("▼") else p["sub"])
+        return f"<b>{s}</b>", fg
+    if fmt_type == "rec_win":
+        return f"{r['전적']} ({r['승률']}%)", p["body"]
+    if fmt_type == "blue":
+        return f"<b>{v}</b>", p["blue"]
+    if fmt_type == "bold":
+        return f"<b>{v}</b>", p["txt"]
+    if fmt_type == "sign_blue":
+        fv = float(v)
+        return f"<b>{fv:+.2f}</b>", (p["blue"] if fv >= 0 else p["red"])
+    if fmt_type == "sign_green":
+        fv = float(v)
+        return f"<b>{fv:+.1f}%</b>", (p["green"] if fv >= 0 else p["red"])
+    if fmt_type == "sign_green_plain":
+        fv = float(v)
+        return f"<b>{fv:+.2f}</b>", (p["green"] if fv >= 0 else p["red"])
+    if fmt_type == "sign_red_plain":
+        fv = float(v)
+        return f"<b>{fv:+.2f}</b>", (p["red"] if fv < 0 else p["green"])
+    if fmt_type == "cnt_g":
+        return f"{int(v)}전", p["body"]
+    if fmt_type == "cnt_t":
+        return f"{int(v)}회", p["body"]
+    if fmt_type == "pct_red":
+        return f"<b>{float(v):.1f}%</b>", p["red"]
+    if fmt_type == "pct_green":
+        return f"<b>{float(v):.1f}%</b>", p["green"]
+    if fmt_type == "pct_blue":
+        return f"<b>{float(v):.1f}%</b>", p["blue"]
+    if fmt_type == "goal":
+        return f"<b>{float(v):.2f}골</b>", p["txt"]
+    if fmt_type == "ppg_blue":
+        return f"<b>{float(v):.2f}점</b>", p["blue"]
+    if fmt_type == "ppg_red":
+        return f"<b>{float(v):.2f}점</b>", p["red"]
+    return str(v), p["body"]
+
+
+def generate_naver_blog_pure_table_html(df_cat, title, subtitle, cols_meta, guide_lines):
+    """[네이버 블로그 저품질 방지용] 순수 HTML 텍스트 표 + 초보자 설명서"""
+    p = {"txt": "#111827", "body": "#374151", "sub": "#6b7280", "blue": "#1d4ed8", "green": "#047857", "red": "#dc2626"}
+    th_html = "<th style='padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; color: #111827; text-align: center;'>순위</th>"
+    for _, label, align, _ in cols_meta:
+        th_html += f"<th style='padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; color: #111827; text-align: {align};'>{label}</th>"
+
+    rows_html = ""
+    for i, (_, r) in enumerate(df_cat.iterrows(), 1):
+        bg = "#ffffff" if i % 2 == 1 else "#f9fafb"
+        row_tds = f"<td style='padding: 8px 6px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 13px; font-weight: 700; color: #111827; text-align: center;'>{i}</td>"
+        for ck, _, align, ftype in cols_meta:
+            val_html, fg = _fmt_cat_cell(r, ck, ftype, p)
+            row_tds += f"<td style='padding: 8px 6px; border: 1px solid #e5e7eb; background-color: {bg}; font-size: 13px; color: {fg}; text-align: {align};'>{val_html}</td>"
+        rows_html += f"<tr>{row_tds}</tr>"
+
+    guide_html = "<br>".join(guide_lines)
+    return f"""
+    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; color: #111827; background-color: #ffffff; padding: 12px;">
+        <h3 style="margin: 0 0 4px 0; font-size: 18px; color: #111827;">📊 {title}</h3>
+        <p style="margin: 0 0 12px 0; font-size: 12.5px; color: #4b5563;">{subtitle}</p>
+        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; border: 1px solid #d1d5db;">
+            <thead><tr>{th_html}</tr></thead>
+            <tbody>{rows_html}</tbody>
+        </table>
+        <div style="margin-top: 14px; padding: 12px 14px; background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 12.5px; color: #374151; line-height: 1.8;">
+            <div style="font-weight: 800; color: #111827; margin-bottom: 4px;">📖 처음 보시는 분들을 위한 지표 쉬운 설명서</div>
+            {guide_html}
+        </div>
+    </div>
+    """
+
+
+def generate_naver_cafe_category_infographic(df_cat, title, subtitle, cols_meta, guide_lines, theme_mode="dark"):
+    """[네이버 카페 PNG/이미지용] 프리미엄 다크/라이트 분야별 인포그래픽 + 초보자 설명서"""
+    is_dark = (theme_mode == "dark")
+    p = {
+        "wrap_bg": "#0b1120" if is_dark else "#ffffff",
+        "wrap_bd": "#334155" if is_dark else "#1e293b",
+        "tbl_hdr_bg": "#1e293b" if is_dark else "#e2e8f0",
+        "tbl_hdr_fg": "#38bdf8" if is_dark else "#1e293b",
+        "row_bg1": "#111827" if is_dark else "#ffffff",
+        "row_bg2": "#172033" if is_dark else "#f8fafc",
+        "bd": "#334155" if is_dark else "#e2e8f0",
+        "txt": "#f8fafc" if is_dark else "#0f172a",
+        "body": "#cbd5e1" if is_dark else "#334155",
+        "sub": "#94a3b8" if is_dark else "#64748b",
+        "blue": "#38bdf8" if is_dark else "#1d4ed8",
+        "green": "#34d399" if is_dark else "#047857",
+        "red": "#fb7185" if is_dark else "#e11d48",
+    }
+
+    th_html = f"<th bgcolor='{p['tbl_hdr_bg']}' style='padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;'>순위</th>"
+    for _, label, align, _ in cols_meta:
+        th_html += f"<th bgcolor='{p['tbl_hdr_bg']}' style='padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: {align};'>{label}</th>"
+
+    rows_html = ""
+    for i, (_, r) in enumerate(df_cat.iterrows(), 1):
+        bg = p["row_bg1"] if i % 2 == 1 else p["row_bg2"]
+        medal = "🥇" if i == 1 else ("🥈" if i == 2 else ("🥉" if i == 3 else f"{i}"))
+        row_tds = f"<td bgcolor='{bg}' style='padding: 9px 5px; font-size: 13px; font-weight: 800; color: {p['txt']}; text-align: center; border-bottom: 1px solid {p['bd']};'>{medal}</td>"
+        for ck, _, align, ftype in cols_meta:
+            val_html, fg = _fmt_cat_cell(r, ck, ftype, p)
+            row_tds += f"<td bgcolor='{bg}' style='padding: 9px 6px; font-size: 13px; color: {fg}; text-align: {align}; border-bottom: 1px solid {p['bd']};'>{val_html}</td>"
+        rows_html += f"<tr>{row_tds}</tr>"
+
+    guide_html = "<br>".join(guide_lines)
+    return f"""
+    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']}; border-radius: 12px; overflow: hidden;">
+        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: #0f172a; color: #ffffff;">
+            <tr>
+                <td bgcolor="#0f172a" style="padding: 18px 20px;">
+                    <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">🏆 CATEGORY SCOUTING LEADERBOARD</div>
+                    <div style="font-size: 22px; font-weight: 800; color: #ffffff;">{title}</div>
+                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">{subtitle}</div>
+                </td>
+            </tr>
+        </table>
+        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
+            <tr>{th_html}</tr>
+            {rows_html}
+        </table>
+        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
+            <tr>
+                <th bgcolor="#0f172a" style="padding: 9px 16px; font-size: 13px; color: #fbbf24; text-align: left;">
+                    📖 처음 보시는 분들을 위한 지표 쉬운 설명서
+                </th>
+            </tr>
+            <tr>
+                <td bgcolor="{p['row_bg2']}" style="padding: 12px 18px; font-size: 12.5px; color: {p['body']}; line-height: 1.8;">
+                    {guide_html}
+                </td>
+            </tr>
+        </table>
+    </div>
+    """
+
 # ==================== PART 2 끝 (엔터 1번 후 PART 3 붙여넣기) ====================
+# ==================== PART 3 시작 ====================
+
 def _build_blog_titles_and_tags(prev):
     """네이버 블로그/카페용 클릭률 높은 제목 3안 & 검색 해시태그 자동 생성"""
     hm, aw, lg = prev["home"], prev["away"], prev["league"]
@@ -2395,9 +2733,9 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
     if "t8_jump_notice" in st.session_state:
         st.success(st.session_state.pop("t8_jump_notice"))
 
-    # ==================== 서브 탭 1: 전체 팀 파워 랭킹 + 레이더 알람 + [A/B/E/F] 특수 랭킹 ====================
+    # ==================== 서브 탭 1: 전체 팀 파워 랭킹 + 레이더 알람 + [A/B/E/F] 특수 랭킹 + 9개 분야 출력 ====================
     if active_subtab == SUBTAB_OPTIONS[0]:
-        st.caption("같은 팀이라도 리그별로 분리 집계되며, 순위 변동(▲/▼) · 특이 알람 · 지뢰/도깨비 · 폼 급등락 · 핸디캡 · 홈/원정 격차 TOP 5를 자동 추출합니다.")
+        st.caption("같은 팀이라도 리그별로 분리 집계되며, 순위 변동(▲/▼) · 특이 알람 · 지뢰/도깨비 · 폼 급등락 · 핸디캡 · 홈/원정 격차 TOP N을 자동 추출합니다.")
         r_c1, r_c2, r_c3 = st.columns([2, 1, 1])
         sort_opt = r_c1.selectbox(
             "📊 정렬 기준",
@@ -2408,7 +2746,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
         min_m = r_c2.number_input("최소 경기 수", min_value=1, max_value=30, value=3, step=1, key="scout_rank_minm")
         top_k = r_c3.selectbox("표시 인원", [10, 20, 30, 50], index=1, key="scout_rank_topk")
 
-        if st.button("🚀 전체 팀 파워 랭킹 & 특수 TOP 5 산출하기", type="primary", use_container_width=True, key="btn_run_power_rank"):
+        if st.button("🚀 전체 팀 파워 랭킹 & 특수 TOP N 산출하기", type="primary", use_container_width=True, key="btn_run_power_rank"):
             with st.spinner("전체 팀을 리그별로 분리해 파워 랭킹과 특수 랭킹을 산출 중입니다..."):
                 bm_lookup, _ = _build_odds_lookups_cached(spreadsheet_id, tuple(overseas_bookmakers))
                 df_rank = _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=int(min_m))
@@ -2527,10 +2865,28 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                         df_a_disp.index = range(1, len(df_a_disp) + 1)
                         st.dataframe(df_a_disp, use_container_width=True)
 
+                # 9개 분야별 TOP N 블로그용 순수 표 & 카페용 PNG 인포그래픽 출력기
                 meta_sn, meta_lg = st.session_state.get("t8_power_rank_meta", (sel_season, sel_league))
-                with st.expander(f"📋 [네이버 블로그/카페 전용] 파워 랭킹 TOP {len(df_sorted)} 표 복사", expanded=False):
-                    rank_html = generate_naver_power_ranking_infographic(df_sorted, meta_sn, meta_lg, sort_opt, theme_mode=theme_mode)
-                    render_clipboard_component(rank_html, f"t8_clip_rank_{theme_mode}", height=min(980, 260 + len(df_sorted) * 38))
+                st.markdown("---")
+                st.markdown("#### 📤 분야별 TOP N 출력 (네이버 블로그용 순수 표 & 카페용 PNG 인포그래픽)")
+                ex_c1, ex_c2 = st.columns([2.2, 1])
+                sel_export_cat = ex_c1.selectbox("📌 출력할 분야 선택 (9개 분야)", CATEGORY_RANK_OPTIONS, index=0, key="t8_export_cat")
+                sel_export_n = ex_c2.selectbox("🔢 출력 인원 (TOP N)", [10, 15, 20, 30], index=2, key="t8_export_n")
+
+                df_cat, c_title, c_sub, c_cols, c_guides = _get_category_ranking_bundle(
+                    df_rank, sel_export_cat, int(sel_export_n), meta_sn, meta_lg
+                )
+                if df_cat.empty:
+                    st.info("💡 선택한 분야의 조건을 만족하는 팀 표본이 없습니다.")
+                else:
+                    calc_h = min(1180, 340 + len(df_cat) * 38)
+                    with st.expander(f"📝 [네이버 블로그 전용 · 저품질 방지] {c_title} 순수 텍스트 표 + 초보자 설명서 복사", expanded=False):
+                        blog_tbl_html = generate_naver_blog_pure_table_html(df_cat, c_title, c_sub, c_cols, c_guides)
+                        render_clipboard_component(blog_tbl_html, f"t8_clip_blog_cat_{sel_export_cat}_{sel_export_n}", height=calc_h)
+
+                    with st.expander(f"🖼️ [네이버 카페 전용 · PNG 저장] {c_title} 프리미엄 인포그래픽 + 초보자 설명서", expanded=False):
+                        cafe_ig_html = generate_naver_cafe_category_infographic(df_cat, c_title, c_sub, c_cols, c_guides, theme_mode=theme_mode)
+                        render_clipboard_component(cafe_ig_html, f"t8_clip_cafe_cat_{sel_export_cat}_{sel_export_n}_{theme_mode}", height=calc_h + 40)
 
     # ==================== 서브 탭 2: 라운드스캔 경기 고도화 추천 (+ [C] 무승부 필터 · [H] 환급마진) ====================
     elif active_subtab == SUBTAB_OPTIONS[1]:
@@ -3104,3 +3460,5 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                 with st.expander("📋 [네이버 블로그/카페 전용] 리그별 DNA 비교표 인포그래픽 복사", expanded=False):
                     dna_html = generate_naver_league_dna_infographic(df_dna, dna_sn, dna_ct, theme_mode=theme_mode)
                     render_clipboard_component(dna_html, f"t8_clip_dna_{theme_mode}", height=min(920, 240 + len(df_dna) * 46))
+
+# ==================== PART 3 끝 ====================
