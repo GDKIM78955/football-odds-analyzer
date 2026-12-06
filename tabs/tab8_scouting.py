@@ -2551,6 +2551,84 @@ def generate_naver_blog_odds_bands_table_html(df_bands, league_label, season):
     </div>
     """
 
+
+def generate_naver_cafe_odds_bands_infographic(df_bands, league_label, season, theme_mode="dark"):
+    """[5번 탭 · 네이버 카페 PNG/이미지용] 배당 구간별 ROI & 함정 배당 프리미엄 인포그래픽 + 초보자 설명서"""
+    is_dark = (theme_mode == "dark")
+    p = {
+        "wrap_bg": "#0b1120" if is_dark else "#ffffff",
+        "wrap_bd": "#334155" if is_dark else "#1e293b",
+        "tbl_hdr_bg": "#1e293b" if is_dark else "#e2e8f0",
+        "tbl_hdr_fg": "#38bdf8" if is_dark else "#1e293b",
+        "row_bg1": "#111827" if is_dark else "#ffffff",
+        "row_bg2": "#172033" if is_dark else "#f8fafc",
+        "bd": "#334155" if is_dark else "#e2e8f0",
+        "txt_main": "#f8fafc" if is_dark else "#0f172a",
+        "txt_body": "#cbd5e1" if is_dark else "#334155",
+        "c_blue": "#38bdf8" if is_dark else "#1d4ed8",
+        "c_green": "#34d399" if is_dark else "#047857",
+        "c_red": "#fb7185" if is_dark else "#e11d48",
+    }
+
+    rows_html = ""
+    for i, (_, r) in enumerate(df_bands.iterrows(), 1):
+        bg = p["row_bg1"] if i % 2 == 1 else p["row_bg2"]
+        medal = "🥇" if i == 1 else ("🥈" if i == 2 else ("🥉" if i == 3 else f"{i}"))
+        roi_num = float(r.get("_roi_num", 0.0))
+        roi_fg = p["c_green"] if roi_num >= 0 else p["c_red"]
+        note_s = str(r.get("구간 판정", ""))
+        note_fg = p["c_green"] if "수익" in note_s else (p["c_red"] if ("함정" in note_s or "손실" in note_s) else p["txt_body"])
+        rows_html += f"""
+        <tr>
+            <td bgcolor="{bg}" style="padding: 9px 5px; font-size: 13px; font-weight: 800; color: {p['txt_main']}; text-align: center; border-bottom: 1px solid {p['bd']};">{medal}</td>
+            <td bgcolor="{bg}" style="padding: 9px 8px; font-size: 13px; font-weight: 800; color: {p['txt_main']}; text-align: left; border-bottom: 1px solid {p['bd']};">{r['리그명']}</td>
+            <td bgcolor="{bg}" style="padding: 9px 6px; font-size: 13px; color: {p['txt_main']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['배당 구간']}</td>
+            <td bgcolor="{bg}" style="padding: 9px 5px; font-size: 12px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['표본수']}</td>
+            <td bgcolor="{bg}" style="padding: 9px 6px; font-size: 13px; font-weight: 800; color: {p['c_blue']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['적중률']}</td>
+            <td bgcolor="{bg}" style="padding: 9px 6px; font-size: 13px; font-weight: 800; color: {roi_fg}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['ROI']}</td>
+            <td bgcolor="{bg}" style="padding: 9px 6px; font-size: 12px; font-weight: 800; color: {note_fg}; text-align: center; border-bottom: 1px solid {p['bd']};">{note_s}</td>
+        </tr>
+        """
+
+    return f"""
+    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']}; border-radius: 12px; overflow: hidden;">
+        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: #0f172a; color: #ffffff;">
+            <tr>
+                <td bgcolor="#0f172a" style="padding: 18px 20px;">
+                    <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">💰 ODDS BAND ROI &amp; TRAP ANALYSIS ({season} · {league_label})</div>
+                    <div style="font-size: 22px; font-weight: 800; color: #ffffff;">배트맨 배당 구간별 수익률(ROI) &amp; 함정 배당 분석</div>
+                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">초정배(≤1.40)부터 역배(&gt;3.00)까지 실제 적중률과 누적 수익률(ROI) 비교</div>
+                </td>
+            </tr>
+        </table>
+        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
+            <tr>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">순위</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 8px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: left;">리그명</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">배당 구간</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">표본수</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">적중률</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">ROI</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">구간 판정</th>
+            </tr>
+            {rows_html}
+        </table>
+        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
+            <tr>
+                <th bgcolor="#0f172a" style="padding: 9px 16px; font-size: 13px; color: #fbbf24; text-align: left;">
+                    📖 처음 보시는 분들을 위한 지표 쉬운 설명서
+                </th>
+            </tr>
+            <tr>
+                <td bgcolor="{p['row_bg2']}" style="padding: 12px 18px; font-size: 12.5px; color: {p['txt_body']}; line-height: 1.8;">
+                    ① <b>ROI(수익률):</b> 해당 배당 구간에 매번 동일 금액을 베팅했을 때의 누적 수익률입니다. (+)면 장기적으로 수익이 나는 꿀구간입니다.<br>
+                    ② <b>정배 함정 주의:</b> 초정배(≤1.40) 구간인데도 실제 적중률이 65% 미만으로 떨어져, 배당 대비 리스크가 큰 리그·구간을 뜻합니다.
+                </td>
+            </tr>
+        </table>
+    </div>
+    """
+
 # ==================== PART 2 끝 (엔터 1번 후 PART 3 붙여넣기) ====================
 # ==================== PART 3 시작 ====================
 
@@ -3167,7 +3245,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                     gf_1h = _to_float(r.get("전반득점_홈" if is_home else "전반득점_원"))
                     gf_2h = _to_float(r.get("후반득점_홈" if is_home else "후반득점_원"))
                     ga_1h = _to_float(r.get("전반득점_원" if is_home else "전반득점_홈"))
-                    ga_2h = _to_float(r.get("후반득점_원" if is_home else "후반득점_홈"))
+                    ga_2h = _to_float(r.get("후반득점_원" if is_home else "전반득점_홈"))
                     gf, ga = gf_1h + gf_2h, ga_1h + ga_2h
 
                     xg = _to_float(r.get("xG_홈" if is_home else "xG_원"))
@@ -3616,5 +3694,9 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                         st.markdown(f"**📝 [네이버 블로그 전용 · 저품질 방지] 배당 구간별 ROI & 함정 배당 ({sel_b_lg}) 순수 텍스트 표 복사**")
                         bands_blog_html = generate_naver_blog_odds_bands_table_html(df_b_view, sel_b_lg, dna_sn)
                         render_clipboard_component(bands_blog_html, f"t8_clip_bands_blog_{sel_b_lg}", height=min(920, 260 + len(df_b_view) * 38))
+
+                        st.markdown(f"**🖼️ [네이버 카페 전용 · PNG 저장] 배당 구간별 ROI & 함정 배당 ({sel_b_lg}) 프리미엄 인포그래픽**")
+                        bands_cafe_html = generate_naver_cafe_odds_bands_infographic(df_b_view, sel_b_lg, dna_sn, theme_mode=theme_mode)
+                        render_clipboard_component(bands_cafe_html, f"t8_clip_bands_cafe_{sel_b_lg}_{theme_mode}", height=min(960, 300 + len(df_b_view) * 40))
 
 # ==================== PART 3 끝 ====================
