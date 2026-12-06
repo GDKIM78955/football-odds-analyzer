@@ -159,7 +159,6 @@ def _calc_odds_divergence_signal(bm_odds, ov_odds_dict):
     detail_parts = []
     has_conflict = False
 
-    # 1) 배트맨 vs 해외 평균 환급률 보정 확률 비교
     if bm_h >= 1.01 and bm_d >= 1.01 and bm_a >= 1.01:
         bm_inv = (1.0 / bm_h) + (1.0 / bm_d) + (1.0 / bm_a)
         ov_inv = (1.0 / avg_oh) + (1.0 / avg_od) + (1.0 / avg_oa)
@@ -185,7 +184,6 @@ def _calc_odds_divergence_signal(bm_odds, ov_odds_dict):
                 tags.append(f"💎 배트맨 원정꿀배당({diff_a:+.1f}%p)")
                 detail_parts.append(f"배트맨 원정승 꿀배당(해외 대비 {diff_a:+.1f}%p)")
 
-    # 2) 해외 8개사 간 배당 표준편차 (상대 변동계수 포함)
     if len(valid_ov) >= 3:
         std_h = float(np.std(ov_hs))
         std_a = float(np.std(ov_as))
@@ -198,6 +196,23 @@ def _calc_odds_divergence_signal(bm_odds, ov_odds_dict):
 
     summary = " · ".join(detail_parts) if detail_parts else f"배트맨·해외 {len(valid_ov)}사 배당 흐름 일치"
     return {"tags": tags, "summary": summary, "has_conflict": has_conflict}
+
+
+def _calc_payout_margin_info(bm_h, bm_d, bm_a, ov_odds_dict):
+    """[H] 배트맨 환급률 및 해외 8개사 평균 환급률 대비 마진 우위(꿀배당 마진) 산출"""
+    if bm_h < 1.01 or bm_d < 1.01 or bm_a < 1.01:
+        return {"bm_pay": None, "margin_diff": None, "badge": "-", "text": "-"}
+    bm_pay = round((1.0 / ((1.0 / bm_h) + (1.0 / bm_d) + (1.0 / bm_a))) * 100.0, 2)
+    valid_ov = [v for v in (ov_odds_dict or {}).values() if v and v[0] >= 1.01 and v[1] >= 1.01 and v[2] >= 1.01]
+    if valid_ov:
+        ov_pays = [(1.0 / ((1.0 / v[0]) + (1.0 / v[1]) + (1.0 / v[2]))) * 100.0 for v in valid_ov]
+        avg_ov_pay = round(float(np.mean(ov_pays)), 2)
+        diff = round(bm_pay - avg_ov_pay, 2)
+        is_honey = (bm_pay >= 88.0) or (diff >= -6.5)
+        badge = f"🍯 꿀마진({bm_pay:.1f}%)" if is_honey else f"{bm_pay:.1f}% ({diff:+.1f}%p)"
+        return {"bm_pay": bm_pay, "margin_diff": diff, "badge": badge, "text": f"환급 {bm_pay:.1f}% (해외대비 {diff:+.2f}%p)"}
+    badge = f"🍯 꿀마진({bm_pay:.1f}%)" if bm_pay >= 88.0 else f"{bm_pay:.1f}%"
+    return {"bm_pay": bm_pay, "margin_diff": None, "badge": badge, "text": f"환급 {bm_pay:.1f}%"}
 
 
 def _clip(v, lo=10.0, hi=99.0):
@@ -511,11 +526,12 @@ def _extract_team_matches(df_filtered, team_name, bm_lookup):
         res = "승" if gf > ga else ("무" if gf == ga else "패")
         bm = _lookup_odds(bm_lookup, ndt, sn, hm, aw)
         odd = (bm[0] if is_h else bm[2]) if bm else 0.0
+        opp_odd = (bm[2] if is_h else bm[0]) if bm else 0.0
         ms.append({
             "sort_k": ndt, "date": dt, "is_home": is_h, "opp": aw if is_h else hm,
             "gf_1h": gf_1h, "gf_2h": gf_2h, "ga_1h": ga_1h, "ga_2h": ga_2h,
             "gf": gf, "ga": ga, "xg": xg, "xga": xga, "sot": sot, "opp_sot": opp_sot,
-            "poss": poss, "my_tac": my_tac, "opp_tac": opp_tac, "res": res, "odd": odd
+            "poss": poss, "my_tac": my_tac, "opp_tac": opp_tac, "res": res, "odd": odd, "opp_odd": opp_odd
         })
     ms.sort(key=lambda x: x["sort_k"])
     return ms
@@ -546,11 +562,22 @@ def _compute_h2h_summary(df_all, team_a, team_b):
     return f"최근 {n}전 {team_a} 기준 {w}승 {d}무 {l}패 · 평균 {avg_g}골 · 2.5 오버 {ov25}%"
 
 
-def _compute_league_dna_stats(df_filtered, bm_lookup, min_matches=5):
-    """리그별 평균 득점·홈승률·무승부율·2.5오버율·BTTS·정배(≤1.7) 적중률 대시보드 산출"""
+def _compute_league_dna_and_odds_bands(df_filtered, bm_lookup, min_matches=5):
+    """[5번 탭 + 4번 기능] 리그별 DNA 대시보드 및 리그별 배당 구간(ROI & 함정) 산출"""
     if df_filtered.empty or "리그명" not in df_filtered.columns:
-        return pd.DataFrame()
+        return pd.DataFrame(), pd.DataFrame()
+
+    bands = [
+        ("초정배 (≤1.40)", lambda o: 1.01 <= o <= 1.40),
+        ("정배 (1.41~1.70)", lambda o: 1.40 < o <= 1.70),
+        ("중배당 (1.71~2.30)", lambda o: 1.70 < o <= 2.30),
+        ("약배당 (2.31~3.00)", lambda o: 2.30 < o <= 3.00),
+        ("역배 (>3.00)", lambda o: o > 3.00),
+    ]
+
     lg_acc = {}
+    band_acc = {}
+
     for _, r in df_filtered.iterrows():
         lg = str(r.get("리그명", "")).strip()
         hm, aw = str(r.get("홈팀", "")).strip(), str(r.get("원정팀", "")).strip()
@@ -570,6 +597,14 @@ def _compute_league_dna_stats(df_filtered, bm_lookup, min_matches=5):
                 fav_hit = (hg > ag)
             elif bm[2] <= 1.70 and bm[2] < bm[0]:
                 fav_hit = (ag > hg)
+
+            for side_is_h, odd_v, won_flag in [
+                (True, bm[0], hg > ag),
+                (False, bm[2], ag > hg),
+            ]:
+                for b_name, b_fn in bands:
+                    if b_fn(odd_v):
+                        band_acc.setdefault((lg, b_name), []).append((odd_v, won_flag))
 
         lg_acc.setdefault(lg, []).append({
             "tot_g": hg + ag, "fh_g": hg1 + ag1,
@@ -623,11 +658,45 @@ def _compute_league_dna_stats(df_filtered, bm_lookup, min_matches=5):
     df_dna = pd.DataFrame(rows)
     if not df_dna.empty:
         df_dna = df_dna.sort_values(by=["경기수", "평균득점"], ascending=[False, False]).reset_index(drop=True)
-    return df_dna
+
+    band_rows = []
+    valid_lgs = set(df_dna["리그명"].tolist()) if not df_dna.empty else set(lg_acc.keys())
+    for (lg, b_name), pairs in band_acc.items():
+        if lg not in valid_lgs or len(pairs) < 5:
+            continue
+        cnt_p = len(pairs)
+        wins_p = sum(1 for _, wf in pairs if wf)
+        hit_p = round((wins_p / cnt_p) * 100, 1)
+        roi_p = round(((sum(ov for ov, wf in pairs if wf) - cnt_p) / cnt_p) * 100, 1)
+        if b_name.startswith("초정배") and hit_p < 65.0:
+            note_s = "⚠️ 정배 함정 주의"
+        elif roi_p >= 12.0:
+            note_s = "💎 수익 구간"
+        elif roi_p <= -15.0:
+            note_s = "🔻 손실 주의"
+        else:
+            note_s = "⚖️ 평균 수준"
+
+        band_rows.append({
+            "리그명": lg,
+            "배당 구간": b_name,
+            "표본수": f"{cnt_p}건",
+            "적중률": f"{hit_p}%",
+            "ROI": f"{roi_p:+.1f}%",
+            "구간 판정": note_s,
+            "_roi_num": roi_p,
+            "_cnt_num": cnt_p
+        })
+
+    df_bands = pd.DataFrame(band_rows)
+    if not df_bands.empty:
+        df_bands = df_bands.sort_values(by=["_roi_num", "_cnt_num"], ascending=[False, False]).reset_index(drop=True)
+
+    return df_dna, df_bands
 
 
 def _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=3):
-    """전체 팀을 (팀명, 리그명) 단위로 분리 스캔 + 순위 변동 + 레이더 알람 지표 산출"""
+    """전체 팀을 (팀명, 리그명) 단위로 분리 스캔 + 순위 변동 + 레이더 알람 + A/B/E/F 특화 지표 산출"""
     team_map = {}
     for _, r in df_filtered.iterrows():
         hm, aw = str(r.get("홈팀", "")).strip(), str(r.get("원정팀", "")).strip()
@@ -645,16 +714,17 @@ def _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=3):
         bm = _lookup_odds(bm_lookup, ndt, sn, hm, aw)
         h_odd, a_odd = (bm[0], bm[2]) if bm else (0.0, 0.0)
 
-        for tn, is_h, gf, ga, gf2, ga2, xg, xga, sot, osot, pos, odd in [
-            (hm, True, hg, ag, hg2, ag2, h_xg, a_xg, h_sot, a_sot, h_pos, h_odd),
-            (aw, False, ag, hg, ag2, hg2, a_xg, h_xg, a_sot, h_sot, a_pos, a_odd),
+        for tn, is_h, gf, ga, gf2, ga2, xg, xga, sot, osot, pos, odd, opp_odd in [
+            (hm, True, hg, ag, hg2, ag2, h_xg, a_xg, h_sot, a_sot, h_pos, h_odd, a_odd),
+            (aw, False, ag, hg, ag2, hg2, a_xg, h_xg, a_sot, h_sot, a_pos, a_odd, h_odd),
         ]:
             res = "승" if gf > ga else ("무" if gf == ga else "패")
             key = (tn, lg)
             team_map.setdefault(key, {"team": tn, "league": lg, "is_intl": _is_international_league(lg), "ms": []})
             team_map[key]["ms"].append({
                 "sort_k": ndt, "is_home": is_h, "gf": gf, "ga": ga, "gf_2h": gf2, "ga_2h": ga2,
-                "xg": xg, "xga": xga, "sot": sot, "opp_sot": osot, "poss": pos, "res": res, "odd": odd
+                "xg": xg, "xga": xga, "sot": sot, "opp_sot": osot, "poss": pos,
+                "res": res, "odd": odd, "opp_odd": opp_odd
             })
 
     rows = []
@@ -667,6 +737,7 @@ def _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=3):
         d = sum(1 for m in ms if m["res"] == "무")
         l = n - w - d
         win_pct = round((w / n) * 100, 1)
+        draw_pct = round((d / n) * 100, 1)
         pts = w * 3 + d
         xpts = round(sum(_poisson_xpts(m["xg"], m["xga"]) for m in ms), 1)
         pts_diff = round(pts - xpts, 1)
@@ -703,17 +774,49 @@ def _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=3):
             if m["res"] == "승": win_streak += 1
             else: break
 
+        # [A] 정배 지뢰(≤1.7) & 역배 도깨비(>2.8) 지표
+        fav_m = [m for m in bm_v if m["odd"] <= 1.70]
+        fav_n = len(fav_m)
+        fav_mine_pct = round((sum(1 for m in fav_m if m["res"] != "승") / fav_n) * 100, 1) if fav_n >= 2 else -1.0
+
+        dog_m = [m for m in bm_v if m["odd"] >= 2.80]
+        dog_n = len(dog_m)
+        dog_pts_pct = round((sum(1 for m in dog_m if m["res"] in ("승", "무")) / dog_n) * 100, 1) if dog_n >= 2 else -1.0
+
+        # [B] 시즌 평균 vs 최근 5경기 xGD 폼 급등락
+        r5_xgd = round(float(np.mean([m["xg"] - m["xga"] for m in r5])), 2)
+        form_xgd_delta = round(r5_xgd - xgd, 2)
+
+        # [E] 마핸(-1.0) 대승률 & 플핸(+1.0) 방어율(1골 차 이내 패배 포함)
+        mh_wins = sum(1 for m in ms if (m["gf"] - m["ga"]) >= 2)
+        mh_win_pct = round((mh_wins / n) * 100, 1)
+        ph_def = sum(1 for m in ms if (m["gf"] - m["ga"]) >= -1)
+        ph_def_pct = round((ph_def / n) * 100, 1)
+
+        # [F] 안방 여포 vs 원정 깡패 PPG 격차
+        h_list = [m for m in ms if m["is_home"]]
+        a_list = [m for m in ms if not m["is_home"]]
+        h_ppg = round(sum(3 if m["res"] == "승" else (1 if m["res"] == "무" else 0) for m in h_list) / len(h_list), 2) if len(h_list) >= 2 else None
+        a_ppg = round(sum(3 if m["res"] == "승" else (1 if m["res"] == "무" else 0) for m in a_list) / len(a_list), 2) if len(a_list) >= 2 else None
+        ha_ppg_diff = round(h_ppg - a_ppg, 2) if (h_ppg is not None and a_ppg is not None) else 0.0
+
         rows.append({
             "_key": key, "팀명": info["team"], "리그": info["league"],
             "대회구분": "국제대회" if info["is_intl"] else "일반리그",
-            "경기": n, "전적": f"{w}승{d}무{l}패", "승률": win_pct,
+            "경기": n, "전적": f"{w}승{d}무{l}패", "승률": win_pct, "무승부율": draw_pct,
             "종합점수": total_score, "_prev_score": prev_score,
             "등급": grade, "등급색": grade_color,
             "최근5경기": r5_str, "최근5승점": r5_pts,
             "평균득점": avg_gf, "평균실점": avg_ga, "평균xG": avg_xg, "평균xGA": avg_xga,
             "xGD": xgd, "ROI": roi, "승점차(xPts)": pts_diff,
             "연속오버": ov25_streak, "연속언더": un25_streak, "연속무실점": cs_streak, "연승": win_streak,
-            "ATK": axes[0], "DEF": axes[1], "CTL": axes[2], "FIN": axes[3], "MNT": axes[4], "VAL": axes[5]
+            "ATK": axes[0], "DEF": axes[1], "CTL": axes[2], "FIN": axes[3], "MNT": axes[4], "VAL": axes[5],
+            "_fav_n": fav_n, "_fav_mine_pct": fav_mine_pct,
+            "_dog_n": dog_n, "_dog_pts_pct": dog_pts_pct,
+            "_r5_xgd": r5_xgd, "_form_xgd_delta": form_xgd_delta,
+            "_mh_win_pct": mh_win_pct, "_mh_wins": mh_wins,
+            "_ph_def_pct": ph_def_pct, "_ph_def": ph_def,
+            "_h_ppg": h_ppg, "_a_ppg": a_ppg, "_ha_ppg_diff": ha_ppg_diff
         })
 
     df_out = pd.DataFrame(rows)
@@ -733,7 +836,7 @@ def _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=3):
 
 
 def _compute_outlier_alerts(df_rank):
-    """주간 특이 데이터 레이더 알람 추출 (KeyError 영구 방어)"""
+    """주간 특이 데이터 레이더 알람 추출"""
     if df_rank.empty:
         return pd.DataFrame()
     alerts = []
@@ -768,7 +871,7 @@ def _compute_outlier_alerts(df_rank):
 
 
 def _extract_bookmaker_odds_from_row(r, cols, bm_name):
-    """라운드스캔 행에서 {업체명}_홈, {업체명}_무, {업체명}_원 정확 추출 (영문 업체명 충돌 원천 차단)"""
+    """라운드스캔 행에서 {업체명}_홈, {업체명}_무, {업체명}_원 정확 추출"""
     exact_h, exact_d, exact_a = f"{bm_name}_홈", f"{bm_name}_무", f"{bm_name}_원"
     if exact_h in cols and exact_d in cols and exact_a in cols:
         return _to_float(r.get(exact_h), 0.0), _to_float(r.get(exact_d), 0.0), _to_float(r.get(exact_a), 0.0)
@@ -873,7 +976,7 @@ def _load_round_scan_fixtures(spreadsheet_id, overseas_bookmakers):
 
 
 def _analyze_round_matchups(fixtures, df_rank, bm_lookup, spreadsheet_id, overseas_bookmakers):
-    """라운드스캔 경기들을 포아송 + 3번 탭 동일배당(±0.03) + 배당 괴리·편차 + xPts 회귀 반전까지 종합 분석"""
+    """라운드스캔 경기 종합 분석 ([C] 무승부 특화 매치 + [H] 배트맨 환급률 마진 포함)"""
     if df_rank.empty or not fixtures:
         return pd.DataFrame()
 
@@ -916,6 +1019,7 @@ def _analyze_round_matchups(fixtures, df_rank, bm_lookup, spreadsheet_id, overse
                 bm_h, bm_d, bm_a = bm_auto[0], bm_auto[1], bm_auto[2]
 
         div_sig = _calc_odds_divergence_signal((bm_h, bm_d, bm_a), ov_odds_dict)
+        pay_info = _calc_payout_margin_info(bm_h, bm_d, bm_a, ov_odds_dict)
 
         if hr is None or ar is None:
             results.append({
@@ -924,7 +1028,9 @@ def _analyze_round_matchups(fixtures, df_rank, bm_lookup, spreadsheet_id, overse
                 "선정이유": "경기내용 시트에 해당 팀 데이터가 부족하거나 팀명이 다릅니다.",
                 "예상스코어": "-", "동일배당(±0.03)": "-",
                 "배당시그널": " · ".join(div_sig["tags"]) if div_sig["tags"] else "-",
+                "환급마진": pay_info["badge"],
                 "가치배당(+EV)": "-", "기준점적중": "-",
+                "_is_draw_spec": False, "_margin_diff": pay_info["margin_diff"], "_bm_pay": pay_info["bm_pay"],
                 "홈팀_실제명": hr["팀명"] if hr is not None else "",
                 "원정팀_실제명": ar["팀명"] if ar is not None else "",
                 "홈배당": bm_h, "무배당": bm_d, "원정배당": bm_a, "ov_odds_dict": ov_odds_dict,
@@ -951,7 +1057,6 @@ def _analyze_round_matchups(fixtures, df_rank, bm_lookup, spreadsheet_id, overse
                 so_bonus = 7.5
                 so_align_txt = "전력+배트맨/해외 동일배당 일치"
 
-        # xPts 거품 vs 불운 회귀 반전 매치 포착
         h_xpts_d = float(hr.get("승점차(xPts)", 0.0))
         a_xpts_d = float(ar.get("승점차(xPts)", 0.0))
         xpts_rev_txt = ""
@@ -963,6 +1068,11 @@ def _analyze_round_matchups(fixtures, df_rank, bm_lookup, spreadsheet_id, overse
             xpts_rev_txt = f"홈 불운({h_xpts_d:+.1f}) vs 원정 거품({a_xpts_d:+.1f}) 반등기대"
             xpts_bonus = 5.5
 
+        # [C] 무승부 특화(진흙탕) 매치 판별
+        avg_dr_rate = (float(hr.get("무승부율", 0.0)) + float(ar.get("무승부율", 0.0))) / 2.0
+        odd_gap = abs(bm_h - bm_a) if (bm_h >= 1.01 and bm_a >= 1.01) else 9.9
+        is_draw_spec = (poiss["dr_pct"] >= 27.5) or (avg_dr_rate >= 29.0 and odd_gap <= 0.55) or ((lam_h + lam_a) <= 2.15 and odd_gap <= 0.50)
+
         so_str_parts = []
         if bm_so: so_str_parts.append(f"배트맨({bm_so['n']}건): 승{bm_so['h_pct']}%/무{bm_so['d_pct']}%/패{bm_so['a_pct']}%")
         if ov_so: so_str_parts.append(f"해외{ov_so['bms']}사({ov_so['n']}건): 승{ov_so['h_pct']}%/무{ov_so['d_pct']}%/패{ov_so['a_pct']}%")
@@ -973,6 +1083,7 @@ def _analyze_round_matchups(fixtures, df_rank, bm_lookup, spreadsheet_id, overse
         max_roi = max(hr["ROI"], ar["ROI"])
         avg_atk = (hr["ATK"] + ar["ATK"]) / 2.0
         form_sum = hr["최근5승점"] + ar["최근5승점"]
+        margin_bonus = 2.5 if "꿀마진" in pay_info["badge"] else 0.0
 
         rec_score = round(
             avg_power * 0.48
@@ -981,7 +1092,8 @@ def _analyze_round_matchups(fixtures, df_rank, bm_lookup, spreadsheet_id, overse
             + (form_sum / 30.0) * 12.0
             + (7.0 if ev_badges else 0.0)
             + so_bonus
-            + xpts_bonus,
+            + xpts_bonus
+            + margin_bonus,
             1
         )
 
@@ -992,6 +1104,9 @@ def _analyze_round_matchups(fixtures, df_rank, bm_lookup, spreadsheet_id, overse
         if xpts_rev_txt:
             tags.append("🔄 회귀 반전 매치")
             reasons.append(xpts_rev_txt)
+        if is_draw_spec:
+            tags.append("⚖️ 무승부 유력")
+            reasons.append(f"무승부 확률 {poiss['dr_pct']}% · 양팀 무율 {avg_dr_rate:.1f}%")
         if avg_power >= 65 and power_gap <= 12:
             tags.append("⚔️ 빅매치")
             reasons.append("상위권 강팀 정면 충돌")
@@ -1016,8 +1131,12 @@ def _analyze_round_matchups(fixtures, df_rank, bm_lookup, spreadsheet_id, overse
             "예상스코어": f"{top_sc[0]} ({top_sc[1]}%) · 승{poiss['hw_pct']}%/무{poiss['dr_pct']}%/패{poiss['aw_pct']}%",
             "동일배당(±0.03)": so_summary,
             "배당시그널": " · ".join(div_sig["tags"]) if div_sig["tags"] else "균형",
+            "환급마진": pay_info["badge"],
             "가치배당(+EV)": " / ".join(ev_badges) if ev_badges else "-",
             "기준점적중": f"핸디({format_hc_label(hc_l)}) {poiss['hc_w_pct']}% · {ou_l}오버 {poiss['ov_pct']}%",
+            "_is_draw_spec": is_draw_spec,
+            "_margin_diff": pay_info["margin_diff"] if pay_info["margin_diff"] is not None else -999.0,
+            "_bm_pay": pay_info["bm_pay"] if pay_info["bm_pay"] is not None else -1.0,
             "홈팀_실제명": hr["팀명"], "원정팀_실제명": ar["팀명"],
             "홈배당": bm_h, "무배당": bm_d, "원정배당": bm_a, "ov_odds_dict": ov_odds_dict,
             "핸디기준": hc_l, "언오버기준": ou_l,
@@ -1164,7 +1283,7 @@ def generate_naver_league_dna_infographic(df_dna, season, comp_type, theme_mode=
 
 
 def generate_naver_round_rec_infographic(df_rec, theme_mode="dark"):
-    """네이버 블로그/카페용 이번 라운드 주목할 추천 매치 TOP 카드 (동일배당 ±0.03 · 배당시그널 · +EV 포함)"""
+    """네이버 블로그/카페용 이번 라운드 주목할 추천 매치 TOP 카드 (동일배당 ±0.03 · 환급마진 · +EV 포함)"""
     is_dark = (theme_mode == "dark")
     p = {
         "wrap_bg": "#0b1120" if is_dark else "#ffffff",
@@ -1186,6 +1305,7 @@ def generate_naver_round_rec_infographic(df_rec, theme_mode="dark"):
         bg = p["row_bg1"] if i % 2 == 1 else p["row_bg2"]
         ev_txt = r.get("가치배당(+EV)", "-")
         sig_txt = r.get("배당시그널", "-")
+        mgn_txt = r.get("환급마진", "-")
         ev_color = p["c_green"] if ev_txt != "-" else p["txt_body"]
         so_txt = r.get("동일배당(±0.03)", "-")
         rows_html += f"""
@@ -1194,7 +1314,7 @@ def generate_naver_round_rec_infographic(df_rec, theme_mode="dark"):
             <td bgcolor="{bg}" style="padding: 10px 6px; font-size: 12px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['리그']}</td>
             <td bgcolor="{bg}" style="padding: 10px 8px; font-size: 13px; font-weight: 800; color: {p['txt_main']}; text-align: left; border-bottom: 1px solid {p['bd']};">{r['경기']}<br><span style="font-size: 11px; font-weight: 600; color: {p['c_blue']};">{r['추천태그']}</span></td>
             <td bgcolor="{bg}" style="padding: 10px 6px; font-size: 12px; color: {p['txt_main']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['예상스코어']}<br><span style="font-size: 11px; color: {p['txt_body']};">{so_txt}</span></td>
-            <td bgcolor="{bg}" style="padding: 10px 6px; font-size: 11.5px; font-weight: 800; color: {ev_color}; text-align: center; border-bottom: 1px solid {p['bd']};">{ev_txt}<br><span style="font-size: 11px; font-weight: 600; color: {p['c_gold']};">{sig_txt}</span></td>
+            <td bgcolor="{bg}" style="padding: 10px 6px; font-size: 11.5px; font-weight: 800; color: {ev_color}; text-align: center; border-bottom: 1px solid {p['bd']};">{ev_txt}<br><span style="font-size: 11px; font-weight: 600; color: {p['c_gold']};">{sig_txt} · {mgn_txt}</span></td>
         </tr>
         """
 
@@ -1205,7 +1325,7 @@ def generate_naver_round_rec_infographic(df_rec, theme_mode="dark"):
                 <td bgcolor="#0f172a" style="padding: 18px 20px;">
                     <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">🎯 ROUND MATCHUP SPOTLIGHT</div>
                     <div style="font-size: 22px; font-weight: 800; color: #ffffff;">이번 라운드 주목할 빅매치 &amp; 가치 배당 TOP {min(10, len(df_rec))}</div>
-                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">양 팀 6각형 지수 · 포아송 · 업체별 1:1 동일배당(±0.03) · 배당 괴리 · xPts 반전 교차 분석</div>
+                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">양 팀 6각형 지수 · 포아송 · 업체별 1:1 동일배당(±0.03) · 환급마진 · +EV 교차 분석</div>
                 </td>
             </tr>
         </table>
@@ -1215,7 +1335,7 @@ def generate_naver_round_rec_infographic(df_rec, theme_mode="dark"):
                 <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">리그</th>
                 <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 8px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: left;">대진 &amp; 포인트</th>
                 <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">포아송 예측 &amp; 동일배당(±0.03)</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">가치배당(+EV) &amp; 시그널</th>
+                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">가치배당(+EV) &amp; 환급마진</th>
             </tr>
             {rows_html}
         </table>
@@ -1511,7 +1631,6 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
 
     return f"""
     <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']}; border-radius: 12px; overflow: hidden;">
-        <!-- 상단 1:1 매치업 배너 -->
         <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: #0f172a; color: #ffffff;">
             <tr>
                 <td colspan="3" bgcolor="#0f172a" style="padding: 12px 16px 4px 16px; text-align: center; font-size: 12px; color: #fbbf24; font-weight: 800;">
@@ -1536,7 +1655,6 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
             </tr>
         </table>
 
-        <!-- 포아송 예측 + 동일배당(±0.03) + 배당 괴리 + xPts + +EV -->
         <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: {p['row_bg2']}; border-bottom: 1px solid {p['bd_strong']};">
             <tr>
                 <td bgcolor="{p['row_bg2']}" style="padding: 14px 18px; font-size: 13.5px; color: {p['txt_body']}; line-height: 1.9;">
@@ -1551,7 +1669,6 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
             </tr>
         </table>
 
-        <!-- 시각화 차트 (6각형 겹치기 + 포아송 확률) -->
         <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
             <tr>
                 <th bgcolor="{p['sec_hdr_bg']}" style="padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
@@ -1565,7 +1682,6 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
             </tr>
         </table>
 
-        <!-- 홈팀 홈 성적 vs 원정팀 원정 성적 좌우 대칭 비교 -->
         <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
             <tr>
                 <th bgcolor="{p['sec_hdr_bg']}" colspan="3" style="padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
@@ -1575,7 +1691,6 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
             {tape_html}
         </table>
 
-        <!-- 전술·경기 양상 & 전반전(HT) 0.5 오버 · 골 타이밍 상성 -->
         <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
             <tr>
                 <th bgcolor="{p['sec_hdr_bg']}" style="padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-top: 1px solid {p['bd_strong']}; border-bottom: 1px solid {p['bd_strong']};">
@@ -1591,7 +1706,6 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
             </tr>
         </table>
 
-        <!-- 최종 데이터 픽 & 리스크 경고 박스 -->
         <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
             <tr>
                 <th bgcolor="#0f172a" style="padding: 10px 16px; font-size: 14px; color: #34d399; text-align: left;">
@@ -1607,7 +1721,6 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
             </tr>
         </table>
 
-        <!-- 초보자를 위한 포아송 & +EV 쉬운 설명서 -->
         <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
             <tr>
                 <th bgcolor="#0f172a" style="padding: 9px 16px; font-size: 13px; color: #fbbf24; text-align: left;">
@@ -2282,9 +2395,9 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
     if "t8_jump_notice" in st.session_state:
         st.success(st.session_state.pop("t8_jump_notice"))
 
-    # ==================== 서브 탭 1: 전체 팀 파워 랭킹 + 레이더 알람 ====================
+    # ==================== 서브 탭 1: 전체 팀 파워 랭킹 + 레이더 알람 + [A/B/E/F] 특수 랭킹 ====================
     if active_subtab == SUBTAB_OPTIONS[0]:
-        st.caption("같은 팀이라도 리그별로 분리 집계되며, 직전 라운드 대비 순위 변동(▲/▼)과 특이 지표 레이더 알람을 자동 추출합니다.")
+        st.caption("같은 팀이라도 리그별로 분리 집계되며, 순위 변동(▲/▼) · 특이 알람 · 지뢰/도깨비 · 폼 급등락 · 핸디캡 · 홈/원정 격차 TOP 5를 자동 추출합니다.")
         r_c1, r_c2, r_c3 = st.columns([2, 1, 1])
         sort_opt = r_c1.selectbox(
             "📊 정렬 기준",
@@ -2295,8 +2408,8 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
         min_m = r_c2.number_input("최소 경기 수", min_value=1, max_value=30, value=3, step=1, key="scout_rank_minm")
         top_k = r_c3.selectbox("표시 인원", [10, 20, 30, 50], index=1, key="scout_rank_topk")
 
-        if st.button("🚀 전체 팀 파워 랭킹 & 레이더 알람 산출하기", type="primary", use_container_width=True, key="btn_run_power_rank"):
-            with st.spinner("전체 팀을 리그별로 분리해 파워 랭킹과 특이 알람을 산출 중입니다..."):
+        if st.button("🚀 전체 팀 파워 랭킹 & 특수 TOP 5 산출하기", type="primary", use_container_width=True, key="btn_run_power_rank"):
+            with st.spinner("전체 팀을 리그별로 분리해 파워 랭킹과 특수 랭킹을 산출 중입니다..."):
                 bm_lookup, _ = _build_odds_lookups_cached(spreadsheet_id, tuple(overseas_bookmakers))
                 df_rank = _compute_all_teams_power_ranking(df_filtered, bm_lookup, min_matches=int(min_m))
                 st.session_state["t8_power_rank_df"] = df_rank
@@ -2320,6 +2433,91 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                 df_disp.index = range(1, len(df_disp) + 1)
                 st.dataframe(df_disp, use_container_width=True)
 
+                # [A] 정배 지뢰 팀 & 역배 도깨비 팀 TOP 5
+                with st.expander("💣 [A] 정배 지뢰 팀(≤1.7 미끄러짐) & 👹 역배 도깨비 팀(≥2.8 승점획득) TOP 5", expanded=False):
+                    ac1, ac2 = st.columns(2)
+                    with ac1:
+                        st.markdown("**💣 정배(≤1.7) 지뢰 팀 TOP 5 (무/패 비율 높음)**")
+                        df_mine = df_rank[df_rank["_fav_mine_pct"] >= 0].sort_values(by=["_fav_mine_pct", "_fav_n"], ascending=False).head(5)
+                        if df_mine.empty:
+                            st.caption("정배(≤1.7) 2경기 이상 표본 없음")
+                        else:
+                            d_m = df_mine[["팀명", "리그", "_fav_n", "_fav_mine_pct", "ROI"]].copy()
+                            d_m.columns = ["팀명", "리그", "정배경기", "미적중률(%)", "승ROI(%)"]
+                            d_m.index = range(1, len(d_m) + 1)
+                            st.dataframe(d_m, use_container_width=True)
+                    with ac2:
+                        st.markdown("**👹 역배(≥2.8) 도깨비 팀 TOP 5 (승/무 비율 높음)**")
+                        df_dog = df_rank[df_rank["_dog_pts_pct"] >= 0].sort_values(by=["_dog_pts_pct", "_dog_n"], ascending=False).head(5)
+                        if df_dog.empty:
+                            st.caption("역배(≥2.8) 2경기 이상 표본 없음")
+                        else:
+                            d_d = df_dog[["팀명", "리그", "_dog_n", "_dog_pts_pct", "ROI"]].copy()
+                            d_d.columns = ["팀명", "리그", "역배경기", "승점획득(%)", "승ROI(%)"]
+                            d_d.index = range(1, len(d_d) + 1)
+                            st.dataframe(d_d, use_container_width=True)
+
+                # [B] 시즌 평균 vs 최근 5경기 폼 급상승 · 급락 TOP 5
+                with st.expander("📈 [B] 시즌 평균 xGD vs 최근 5경기 폼 급상승 · 📉 급락 TOP 5", expanded=False):
+                    bc1, bc2 = st.columns(2)
+                    with bc1:
+                        st.markdown("**📈 최근 5경기 폼 급상승 TOP 5**")
+                        df_up = df_rank.sort_values(by="_form_xgd_delta", ascending=False).head(5)
+                        d_u = df_up[["팀명", "리그", "xGD", "_r5_xgd", "_form_xgd_delta", "최근5경기"]].copy()
+                        d_u.columns = ["팀명", "리그", "시즌xGD", "최근5xGD", "상승폭", "최근5전"]
+                        d_u.index = range(1, len(d_u) + 1)
+                        st.dataframe(d_u, use_container_width=True)
+                    with bc2:
+                        st.markdown("**📉 최근 5경기 폼 급락 TOP 5**")
+                        df_dn = df_rank.sort_values(by="_form_xgd_delta", ascending=True).head(5)
+                        d_dn = df_dn[["팀명", "리그", "xGD", "_r5_xgd", "_form_xgd_delta", "최근5경기"]].copy()
+                        d_dn.columns = ["팀명", "리그", "시즌xGD", "최근5xGD", "하락폭", "최근5전"]
+                        d_dn.index = range(1, len(d_dn) + 1)
+                        st.dataframe(d_dn, use_container_width=True)
+
+                # [E] 마핸(-1.0) 대승 머신 & 플핸(+1.0) 철벽 방어 TOP 5
+                with st.expander("💪 [E] 마핸(-1.0) 대승 머신 & 🛡️ 플핸(+1.0) 철벽 방어 TOP 5", expanded=False):
+                    ec1, ec2 = st.columns(2)
+                    with ec1:
+                        st.markdown("**💪 마핸(-1.0) 2골차 이상 대승률 TOP 5**")
+                        df_mh = df_rank.sort_values(by=["_mh_win_pct", "경기"], ascending=False).head(5)
+                        d_mh = df_mh[["팀명", "리그", "경기", "_mh_wins", "_mh_win_pct", "평균득점"]].copy()
+                        d_mh.columns = ["팀명", "리그", "경기", "대승수", "마핸승률(%)", "평균득점"]
+                        d_mh.index = range(1, len(d_mh) + 1)
+                        st.dataframe(d_mh, use_container_width=True)
+                    with ec2:
+                        st.markdown("**🛡️ 플핸(+1.0) 방어율(1골차 이내 패배 포함) TOP 5**")
+                        df_ph = df_rank.sort_values(by=["_ph_def_pct", "경기"], ascending=False).head(5)
+                        d_ph = df_ph[["팀명", "리그", "경기", "_ph_def", "_ph_def_pct", "평균실점"]].copy()
+                        d_ph.columns = ["팀명", "리그", "경기", "방어수", "플핸방어(%)", "평균실점"]
+                        d_ph.index = range(1, len(d_ph) + 1)
+                        st.dataframe(d_ph, use_container_width=True)
+
+                # [F] 극단적 안방 여포 & 원정 깡패 TOP 5
+                with st.expander("🏠 [F] 극단적 안방 여포 & 🚗 원정 깡패 TOP 5 (홈·원정 PPG 격차)", expanded=False):
+                    df_ha = df_rank[df_rank["_h_ppg"].notna() & df_rank["_a_ppg"].notna()]
+                    fc1, fc2 = st.columns(2)
+                    with fc1:
+                        st.markdown("**🏠 극단적 안방 여포 TOP 5 (홈 PPG ≫ 원정 PPG)**")
+                        if df_ha.empty:
+                            st.caption("홈/원정 각 2경기 이상 표본 없음")
+                        else:
+                            df_h_king = df_ha.sort_values(by="_ha_ppg_diff", ascending=False).head(5)
+                            d_hk = df_h_king[["팀명", "리그", "_h_ppg", "_a_ppg", "_ha_ppg_diff"]].copy()
+                            d_hk.columns = ["팀명", "리그", "홈PPG", "원정PPG", "홈-원정격차"]
+                            d_hk.index = range(1, len(d_hk) + 1)
+                            st.dataframe(d_hk, use_container_width=True)
+                    with fc2:
+                        st.markdown("**🚗 원정 깡패 TOP 5 (원정 PPG ≫ 홈 PPG)**")
+                        if df_ha.empty:
+                            st.caption("홈/원정 각 2경기 이상 표본 없음")
+                        else:
+                            df_a_king = df_ha.sort_values(by="_ha_ppg_diff", ascending=True).head(5)
+                            d_ak = df_a_king[["팀명", "리그", "_h_ppg", "_a_ppg", "_ha_ppg_diff"]].copy()
+                            d_ak.columns = ["팀명", "리그", "홈PPG", "원정PPG", "홈-원정격차"]
+                            d_ak.index = range(1, len(d_ak) + 1)
+                            st.dataframe(d_ak, use_container_width=True)
+
                 df_alerts = _compute_outlier_alerts(df_rank)
                 with st.expander(f"🚨 주간 특이 데이터 레이더 알람 ({len(df_alerts)}팀 감지 — 연속 오버·무실점·xPts 거품/반등)", expanded=True):
                     if df_alerts.empty:
@@ -2334,11 +2532,11 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                     rank_html = generate_naver_power_ranking_infographic(df_sorted, meta_sn, meta_lg, sort_opt, theme_mode=theme_mode)
                     render_clipboard_component(rank_html, f"t8_clip_rank_{theme_mode}", height=min(980, 260 + len(df_sorted) * 38))
 
-    # ==================== 서브 탭 2: 라운드스캔 경기 고도화 추천 ====================
+    # ==================== 서브 탭 2: 라운드스캔 경기 고도화 추천 (+ [C] 무승부 필터 · [H] 환급마진) ====================
     elif active_subtab == SUBTAB_OPTIONS[1]:
-        st.caption("구글 시트 '라운드스캔' 탭의 당일 경기·배당·기준점을 읽어 포아송 + 동일배당(±0.03) + 배당 괴리·편차 + xPts 반전을 교차 분석합니다.")
+        st.caption("구글 시트 '라운드스캔' 탭의 당일 경기·배당·기준점을 읽어 포아송 + 동일배당(±0.03) + 배당 괴리 + 무승부 특화[C] + 환급마진[H]을 교차 분석합니다.")
         if st.button("🎯 '라운드스캔' 시트 경기 자동 불러오기 & 동일배당(±0.03) 연계 추천 분석", type="primary", use_container_width=True, key="btn_run_round_rec"):
-            with st.spinner("라운드스캔 경기 + 포아송 + 동일배당(±0.03) + 배당 괴리·xPts 반전을 교차 분석 중입니다..."):
+            with st.spinner("라운드스캔 경기 + 포아송 + 동일배당(±0.03) + 환급마진 + 무승부 특화를 교차 분석 중입니다..."):
                 fixtures, rs_cols = _load_round_scan_fixtures(spreadsheet_id, overseas_bookmakers)
                 if not fixtures:
                     st.warning(f"⚠️ '라운드스캔' 시트에서 경기를 찾지 못했습니다. (감지된 컬럼: {rs_cols if rs_cols else '시트 없음'})")
@@ -2354,7 +2552,25 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
             if df_rec.empty:
                 st.info("💡 분석할 경기 데이터가 없습니다.")
             else:
-                valid_recs = df_rec[df_rec["홈팀_실제명"] != ""].reset_index(drop=True)
+                # [C] 무승부 특화 필터 & [H] 환급마진 정렬 옵션
+                f_c1, f_c2 = st.columns([1.4, 1.6])
+                only_draw = f_c1.checkbox("⚖️ [C] 무승부 특화(진흙탕) 매치만 보기", value=False, key="t8_rec_only_draw")
+                rec_sort_mode = f_c2.radio(
+                    "정렬 기준",
+                    ["🏆 종합 추천점수순", "🍯 [H] 배트맨 환급률(꿀마진)순"],
+                    horizontal=True,
+                    label_visibility="collapsed",
+                    key="t8_rec_sort_mode"
+                )
+
+                df_view = df_rec.copy()
+                if only_draw and "_is_draw_spec" in df_view.columns:
+                    df_view = df_view[df_view["_is_draw_spec"] == True]
+                if "환급률" in rec_sort_mode and "_bm_pay" in df_view.columns:
+                    df_view = df_view.sort_values(by=["_bm_pay", "_margin_diff"], ascending=False)
+                df_view = df_view.reset_index(drop=True)
+
+                valid_recs = df_view[df_view["홈팀_실제명"] != ""].reset_index(drop=True)
                 if not valid_recs.empty:
                     top_n = min(3, len(valid_recs))
                     cols_top = st.columns(top_n)
@@ -2367,11 +2583,11 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                                 f"**{row_t['경기']}** ({row_t['리그']})\n\n"
                                 f"• {row_t['선정이유']}\n\n"
                                 f"• 예상: `{row_t['예상스코어']}`\n\n"
-                                f"• 시그널: `{row_t.get('배당시그널', '-')}`"
+                                f"• 시그널: `{row_t.get('배당시그널', '-')}` · `{row_t.get('환급마진', '-')}`"
                             )
 
-                rec_cols = [c for c in ["날짜", "리그", "경기", "추천점수", "추천태그", "선정이유", "예상스코어", "동일배당(±0.03)", "배당시그널", "가치배당(+EV)", "기준점적중"] if c in df_rec.columns]
-                df_rec_disp = df_rec[rec_cols].copy()
+                rec_cols = [c for c in ["날짜", "리그", "경기", "추천점수", "추천태그", "선정이유", "예상스코어", "동일배당(±0.03)", "배당시그널", "환급마진", "가치배당(+EV)", "기준점적중"] if c in df_view.columns]
+                df_rec_disp = df_view[rec_cols].copy()
                 df_rec_disp.index = range(1, len(df_rec_disp) + 1)
                 st.dataframe(df_rec_disp, use_container_width=True)
 
@@ -2391,8 +2607,8 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                         st.rerun()
 
                 with st.expander("📋 [네이버 블로그/카페 전용] 이번 라운드 추천 빅매치 TOP 표 복사", expanded=False):
-                    rec_html = generate_naver_round_rec_infographic(df_rec, theme_mode=theme_mode)
-                    render_clipboard_component(rec_html, f"t8_clip_rec_{theme_mode}", height=min(760, 220 + min(10, len(df_rec)) * 52))
+                    rec_html = generate_naver_round_rec_infographic(df_view, theme_mode=theme_mode)
+                    render_clipboard_component(rec_html, f"t8_clip_rec_{theme_mode}", height=min(760, 220 + min(10, len(df_view)) * 52))
 
     # ==================== 서브 탭 3: 개별 팀 종합 스카우팅 리포트 ====================
     elif active_subtab == SUBTAB_OPTIONS[2]:
@@ -2703,7 +2919,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                 if roi_pct >= 15 and len(bm_valid) >= 3: tags.append("#배당효자팀")
                 if not tags: tags.append("#밸런스형")
 
-                st.session_state["t8_last_rpt_v14"] = {
+                st.session_state["t8_last_rpt_v15"] = {
                     "season": sel_season, "league": f"{sel_comp_type} · {sel_league}" if sel_league == "전체" else sel_league, "team": sel_team,
                     "compare_team": compare_team, "h2h_summary": h2h_summary,
                     "radar_scores": radar_scores, "compare_radar_scores": compare_radar_scores,
@@ -2748,8 +2964,8 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                     "tags": tags
                 }
 
-        if "t8_last_rpt_v14" in st.session_state:
-            rpt = st.session_state["t8_last_rpt_v14"]
+        if "t8_last_rpt_v15" in st.session_state:
+            rpt = st.session_state["t8_last_rpt_v15"]
             chart_uri, chart_png = _generate_charts_image(rpt, theme_mode=theme_mode)
             rpt["chart_uri"] = chart_uri
 
@@ -2766,7 +2982,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
             )
             with st.expander("📊 / 📋 [네이버 블로그/카페 전용] 팀 종합 스카우팅 리포트 인포그래픽 복사 (추천 ⭐)", expanded=True):
                 ig_html = generate_naver_scouting_infographic(rpt, theme_mode=theme_mode)
-                render_clipboard_component(ig_html, f"t8_clip_scouting_v14_{theme_mode}", height=2000)
+                render_clipboard_component(ig_html, f"t8_clip_scouting_v15_{theme_mode}", height=2000)
 
     # ==================== 서브 탭 4: 1:1 매치 프리뷰 & 승부 예측 ====================
     elif active_subtab == SUBTAB_OPTIONS[3]:
@@ -2819,10 +3035,10 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                     ov_odds_dict=st.session_state.get("prev_ov_odds_dict", {}),
                     league_label=p_lg, date_label=p_dt, use_transparent_logo=True
                 )
-                st.session_state["t8_last_prev_v14"] = prev_data
+                st.session_state["t8_last_prev_v15"] = prev_data
 
-        if "t8_last_prev_v14" in st.session_state:
-            prev = st.session_state["t8_last_prev_v14"]
+        if "t8_last_prev_v15" in st.session_state:
+            prev = st.session_state["t8_last_prev_v15"]
             p_chart_uri, p_chart_png = _generate_matchup_chart_image(prev, theme_mode=theme_mode)
             prev["chart_uri"] = p_chart_uri
 
@@ -2845,22 +3061,24 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
             )
             with st.expander("⚔️ / 📋 [네이버 블로그/카페 전용] 1:1 매치 프리뷰 카드 복사 (추천 ⭐)", expanded=True):
                 prev_html = generate_naver_matchup_preview_infographic(prev, theme_mode=theme_mode)
-                render_clipboard_component(prev_html, f"t8_clip_prev_v14_{theme_mode}", height=1880)
+                render_clipboard_component(prev_html, f"t8_clip_prev_v15_{theme_mode}", height=1880)
 
-    # ==================== 서브 탭 5: 리그별 DNA 대시보드 ====================
+    # ==================== 서브 탭 5: 리그별 DNA 대시보드 + [4번] 배당 구간별 ROI & 함정 분석 ====================
     elif active_subtab == SUBTAB_OPTIONS[4]:
-        st.caption("시즌·대회 필터 기준으로 리그별 평균 득점, 홈승/무승부/원정승 비율, 2.5 오버율, 전반 0.5 오버율, 정배(≤1.7) 적중률을 한눈에 비교합니다.")
+        st.caption("시즌·대회 필터 기준으로 리그별 DNA 비교표와 배트맨 배당 구간별(초정배~역배) 실제 적중률·ROI·함정 구간을 분석합니다.")
         d_c1, d_c2 = st.columns([1.2, 2.8])
         dna_min_m = d_c1.number_input("최소 경기 수 (리그별)", min_value=1, max_value=50, value=5, step=1, key="dna_min_matches")
-        if d_c2.button("🌍 리그별 DNA 대시보드 산출하기", type="primary", use_container_width=True, key="btn_run_league_dna"):
-            with st.spinner("전체 리그별 득점·승무패·정배 신뢰도 DNA를 집계 중입니다..."):
+        if d_c2.button("🌍 리그별 DNA & 배당 구간 ROI 산출하기", type="primary", use_container_width=True, key="btn_run_league_dna"):
+            with st.spinner("전체 리그별 DNA와 배당 구간별 수익률(ROI)·함정 구간을 집계 중입니다..."):
                 bm_lookup, _ = _build_odds_lookups_cached(spreadsheet_id, tuple(overseas_bookmakers))
-                df_dna = _compute_league_dna_stats(df_filtered, bm_lookup, min_matches=int(dna_min_m))
+                df_dna, df_bands = _compute_league_dna_and_odds_bands(df_filtered, bm_lookup, min_matches=int(dna_min_m))
                 st.session_state["t8_league_dna_df"] = df_dna
+                st.session_state["t8_league_bands_df"] = df_bands
                 st.session_state["t8_league_dna_meta"] = (sel_season, sel_comp_type)
 
         if "t8_league_dna_df" in st.session_state:
             df_dna = st.session_state["t8_league_dna_df"]
+            df_bands = st.session_state.get("t8_league_bands_df", pd.DataFrame())
             if df_dna.empty:
                 st.info("💡 최소 경기 수 조건을 만족하는 리그가 없습니다.")
             else:
@@ -2869,7 +3087,20 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                 df_dna_disp.index = range(1, len(df_dna_disp) + 1)
                 st.dataframe(df_dna_disp, use_container_width=True)
 
+                # [4번 기능] 배당 구간별 수익률(ROI) & 함정 배당 분석
+                with st.expander("💰 [4번] 리그별 배트맨 배당 구간별 수익률(ROI) & 함정 배당 분석", expanded=True):
+                    if df_bands.empty:
+                        st.info("배당 매칭 표본(구간별 5건 이상)이 충분하지 않습니다.")
+                    else:
+                        b_lgs = ["전체 리그"] + sorted(df_bands["리그명"].unique().tolist())
+                        sel_b_lg = st.selectbox("🔍 리그 필터 (배당 구간 ROI)", b_lgs, index=0, key="t8_band_lg_filter")
+                        df_b_view = df_bands if sel_b_lg == "전체 리그" else df_bands[df_bands["리그명"] == sel_b_lg]
+                        b_cols = [c for c in ["리그명", "배당 구간", "표본수", "적중률", "ROI", "구간 판정"] if c in df_b_view.columns]
+                        df_b_disp = df_b_view[b_cols].copy().reset_index(drop=True)
+                        df_b_disp.index = range(1, len(df_b_disp) + 1)
+                        st.dataframe(df_b_disp, use_container_width=True)
+
                 dna_sn, dna_ct = st.session_state.get("t8_league_dna_meta", (sel_season, sel_comp_type))
-                with st.expander("📋 [네이버 블로그/카페 전용] 리그별 DNA 비교표 인포그래픽 복사", expanded=True):
+                with st.expander("📋 [네이버 블로그/카페 전용] 리그별 DNA 비교표 인포그래픽 복사", expanded=False):
                     dna_html = generate_naver_league_dna_infographic(df_dna, dna_sn, dna_ct, theme_mode=theme_mode)
                     render_clipboard_component(dna_html, f"t8_clip_dna_{theme_mode}", height=min(920, 240 + len(df_dna) * 46))
