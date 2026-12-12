@@ -1,3 +1,4 @@
+# ==================== PART 1 시작 ====================
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -87,16 +88,6 @@ def generate_naver_match_history_infographic(
         avg_h, avg_a, avg_tot = 0.0, 0.0, 0.0
         ov_cnt, un_cnt, ov_pct, un_pct = 0, 0, 0.0, 0.0
 
-    # 승무패 비율 바 너비 보정
-    w_bar = max(hw_pct, 8.0) if hw_cnt > 0 else 0.0
-    d_bar = max(dr_pct, 8.0) if dr_cnt > 0 else 0.0
-    a_bar = max(aw_pct, 8.0) if aw_cnt > 0 else 0.0
-    bar_sum = w_bar + d_bar + a_bar
-    if bar_sum > 0:
-        w_bar = round((w_bar / bar_sum) * 100, 1)
-        d_bar = round((d_bar / bar_sum) * 100, 1)
-        a_bar = round(100.0 - w_bar - d_bar, 1)
-
     rows_html = ""
     for idx, r in enumerate(records):
         bg_row = "#ffffff" if idx % 2 == 0 else "#e8eef5"
@@ -148,13 +139,9 @@ def generate_naver_match_history_infographic(
                 {r_home}
             </td>
             <td bgcolor="{bg_row}" style="background-color: {bg_row}; padding: 11px 4px; text-align: center; vertical-align: middle; width: 14%; border-bottom: 1px solid #cbd5e1; white-space: nowrap;">
-                <table align="center" cellpadding="0" cellspacing="0" style="margin: 0 auto; border-collapse: collapse;">
-                    <tr>
-                        <td bgcolor="#0f172a" style="background-color: #0f172a; color: #ffffff; font-weight: 800; font-size: 14px; padding: 5px 12px; border-radius: 6px; letter-spacing: 1px; white-space: nowrap; text-decoration: none;">
-                            {score_str}
-                        </td>
-                    </tr>
-                </table>
+                <span style="display: inline-block; background-color: #0f172a; color: #ffffff; font-weight: 800; font-size: 14px; padding: 5px 12px; border-radius: 6px; letter-spacing: 1px; white-space: nowrap; text-decoration: none;">
+                    {score_str}
+                </span>
             </td>
             <td bgcolor="{bg_row}" style="background-color: {bg_row}; padding: 11px 8px; text-align: left; vertical-align: middle; width: 25%; border-bottom: 1px solid #cbd5e1; word-break: keep-all; {a_style}">
                 {r_away}
@@ -166,96 +153,55 @@ def generate_naver_match_history_infographic(
         </tr>
         """
 
-    gauge_cells = ""
-    if w_bar > 0:
-        gauge_cells += f"<td bgcolor='#2563eb' style='width: {w_bar}%; background-color: #2563eb; color: #ffffff; text-align: center; font-size: 11px; font-weight: 700; padding: 6px 0; white-space: nowrap; text-decoration: none;'>홈승 {hw_pct}%</td>"
-    if d_bar > 0:
-        gauge_cells += f"<td bgcolor='#10b981' style='width: {d_bar}%; background-color: #10b981; color: #ffffff; text-align: center; font-size: 11px; font-weight: 700; padding: 6px 0; white-space: nowrap; text-decoration: none;'>무 {dr_pct}%</td>"
-    if a_bar > 0:
-        gauge_cells += f"<td bgcolor='#e11d48' style='width: {a_bar}%; background-color: #e11d48; color: #ffffff; text-align: center; font-size: 11px; font-weight: 700; padding: 6px 0; white-space: nowrap; text-decoration: none;'>원정 {aw_pct}%</td>"
-
     html = f"""
-    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 680px; margin: 0 auto; background-color: #ffffff; border: 2px solid #1e293b; border-radius: 10px; overflow: hidden;">
-        <!-- 상단 타이틀 배너 -->
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: #0f172a; color: #ffffff;">
-            <tr>
-                <td bgcolor="#0f172a" style="background-color: #0f172a; padding: 16px 20px; vertical-align: middle;">
-                    <div style="font-size: 11px; color: #38bdf8; font-weight: 800; letter-spacing: 0.5px; margin-bottom: 4px; text-decoration: none;">
-                        ⚽ HISTORICAL MATCH RESULT ARCHIVE ({scope_label})
-                    </div>
-                    <div style="font-size: 19px; font-weight: 800; color: #ffffff; word-break: keep-all; line-height: 1.3; text-decoration: none;">
-                        {title_lg}{title_match}
-                    </div>
-                    <div style="font-size: 13px; font-weight: 600; color: #cbd5e1; margin-top: 4px; word-break: keep-all; text-decoration: none;">
-                        과거 동일배당 매치 히스토리
-                    </div>
-                </td>
-                <td bgcolor="#0f172a" style="background-color: #0f172a; padding: 16px 20px; text-align: right; vertical-align: middle; width: 120px; white-space: nowrap;">
-                    <table align="right" cellpadding="0" cellspacing="0" style="border-collapse: collapse;">
-                        <tr>
-                            <td bgcolor="#1e293b" style="background-color: #1e293b; border: 1px solid #475569; color: #f8fafc; font-size: 14px; font-weight: 800; padding: 8px 14px; border-radius: 6px; white-space: nowrap; text-decoration: none;">
-                                총 {total_cnt}경기
-                            </td>
-                        </tr>
-                    </table>
-                </td>
-            </tr>
-        </table>
-
-        <!-- 핵심 요약 KPI 3단 박스 -->
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: #f1f5f9; border-bottom: 1px solid #cbd5e1;">
-            <tr>
-                <td bgcolor="#f1f5f9" style="background-color: #f1f5f9; width: 34%; padding: 12px 10px; text-align: center; border-right: 1px solid #cbd5e1;">
-                    <div style="font-size: 11px; color: #475569; font-weight: 700; margin-bottom: 4px; text-decoration: none;">📌 과거 승·무·패 흐름</div>
-                    <div style="font-size: 13px; font-weight: 800; color: #0f172a; white-space: nowrap; text-decoration: none;">
-                        <span style="color: #1d4ed8; text-decoration: none;">홈 {hw_cnt}승</span> · <span style="color: #047857; text-decoration: none;">{dr_cnt}무</span> · <span style="color: #be123c; text-decoration: none;">원정 {aw_cnt}승</span>
-                    </div>
-                </td>
-                <td bgcolor="#f1f5f9" style="background-color: #f1f5f9; width: 33%; padding: 12px 10px; text-align: center; border-right: 1px solid #cbd5e1;">
-                    <div style="font-size: 11px; color: #475569; font-weight: 700; margin-bottom: 4px; text-decoration: none;">⚽ 경기당 평균 득점</div>
-                    <div style="font-size: 13px; font-weight: 800; color: #0f172a; white-space: nowrap; text-decoration: none;">
-                        평균 <span style="color: #0f172a; text-decoration: none;">{avg_tot}골</span> <span style="font-size: 11px; font-weight: 600; color: #475569; text-decoration: none;">(홈 {avg_h} : 원정 {avg_a})</span>
-                    </div>
-                </td>
-                <td bgcolor="#f1f5f9" style="background-color: #f1f5f9; width: 33%; padding: 12px 10px; text-align: center;">
-                    <div style="font-size: 11px; color: #475569; font-weight: 700; margin-bottom: 4px; text-decoration: none;">⚡ {ou_line} 기준 언오버 비율</div>
-                    <div style="font-size: 13px; font-weight: 800; white-space: nowrap; text-decoration: none;">
-                        <span style="color: #e11d48; text-decoration: none;">오버 {ov_pct}%</span> <span style="color: #94a3b8; font-weight: 400; text-decoration: none;">|</span> <span style="color: #2563eb; text-decoration: none;">언더 {un_pct}%</span>
-                    </div>
-                </td>
-            </tr>
-        </table>
-
-        <!-- 승무패 비율 게이지 바 -->
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>{gauge_cells}</tr>
-        </table>
-
-        <!-- 매칭 경기 상세 스코어보드 리스트 -->
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <thead>
-                <tr>
-                    <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 8px; font-size: 12px; color: #1e293b; text-align: center; width: 18%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">시즌 / 리그</th>
-                    <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 8px; font-size: 12px; color: #1e293b; text-align: right; width: 25%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">홈팀</th>
-                    <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 4px; font-size: 12px; color: #1e293b; text-align: center; width: 14%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">스코어</th>
-                    <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 8px; font-size: 12px; color: #1e293b; text-align: left; width: 25%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">원정팀</th>
-                    <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 8px; font-size: 12px; color: #1e293b; text-align: center; width: 18%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">결과 / 언오버</th>
-                </tr>
-            </thead>
-            <tbody>
-                {rows_html}
-            </tbody>
-        </table>
-
-        <!-- 하단 주의사항 안내 푸터 -->
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>
-                <td bgcolor="#f1f5f9" style="background-color: #f1f5f9; padding: 12px 16px; text-align: left; font-size: 11px; color: #475569; border-top: 1px solid #cbd5e1; line-height: 1.5; word-break: keep-all; text-decoration: none;">
-                    <b style="color: #1e293b; text-decoration: none;">※ 안내 및 주의사항:</b> 업체별로 각각 배당에 따라 동일한 과거 경기가 중복 카운팅되는 경우가 있기 때문에, 본 히스토리 표에서는 <b style="color: #1e293b; text-decoration: none;">동일 경기 중복을 제거</b>하여 표시하므로 상단에 작성된 동일 배당 매칭 데이터 경기 수와 다를 수 있습니다.
-                </td>
-            </tr>
-        </table>
-    </div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 680px; margin: 0 auto; border-collapse: collapse; background-color: #ffffff; border: 2px solid #1e293b;">
+        <tr>
+            <td colspan="4" bgcolor="#0f172a" style="background-color: #0f172a; padding: 16px 20px; vertical-align: middle; text-align: left;">
+                <div style="font-size: 11px; color: #38bdf8; font-weight: 800; letter-spacing: 0.5px; margin-bottom: 4px; text-decoration: none;">
+                    ⚽ HISTORICAL MATCH RESULT ARCHIVE ({scope_label})
+                </div>
+                <div style="font-size: 19px; font-weight: 800; color: #ffffff; word-break: keep-all; line-height: 1.3; text-decoration: none;">
+                    {title_lg}{title_match}
+                </div>
+                <div style="font-size: 13px; font-weight: 600; color: #cbd5e1; margin-top: 4px; word-break: keep-all; text-decoration: none;">
+                    과거 동일배당 매치 히스토리
+                </div>
+            </td>
+            <td colspan="1" bgcolor="#0f172a" style="background-color: #0f172a; padding: 16px 16px; text-align: right; vertical-align: middle; white-space: nowrap;">
+                <span style="display: inline-block; background-color: #1e293b; border: 1px solid #475569; color: #f8fafc; font-size: 14px; font-weight: 800; padding: 8px 14px; border-radius: 6px; white-space: nowrap; text-decoration: none;">
+                    총 {total_cnt}경기
+                </span>
+            </td>
+        </tr>
+        <tr>
+            <td colspan="5" bgcolor="#f1f5f9" style="background-color: #f1f5f9; padding: 12px 16px; text-align: center; border-bottom: 1px solid #cbd5e1; font-size: 13px; color: #0f172a; line-height: 1.8;">
+                📌 <b>승·무·패:</b> <span style="color: #1d4ed8; font-weight: 800;">홈 {hw_cnt}승({hw_pct}%)</span> · <span style="color: #047857; font-weight: 800;">{dr_cnt}무({dr_pct}%)</span> · <span style="color: #be123c; font-weight: 800;">원정 {aw_cnt}승({aw_pct}%)</span><br>
+                ⚽ <b>평균 득점:</b> <b>{avg_tot}골</b> <span style="font-size: 12px; color: #475569;">(홈 {avg_h} : 원정 {avg_a})</span> &nbsp;|&nbsp; ⚡ <b>{ou_line} 언오버:</b> <span style="color: #e11d48; font-weight: 800;">오버 {ov_pct}%</span> · <span style="color: #2563eb; font-weight: 800;">언더 {un_pct}%</span>
+            </td>
+        </tr>
+        <tr>
+            <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 8px; font-size: 12px; color: #1e293b; text-align: center; width: 18%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">시즌 / 리그</th>
+            <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 8px; font-size: 12px; color: #1e293b; text-align: right; width: 25%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">홈팀</th>
+            <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 4px; font-size: 12px; color: #1e293b; text-align: center; width: 14%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">스코어</th>
+            <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 8px; font-size: 12px; color: #1e293b; text-align: left; width: 25%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">원정팀</th>
+            <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 8px; font-size: 12px; color: #1e293b; text-align: center; width: 18%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">결과 / 언오버</th>
+        </tr>
+        {rows_html}
+        <tr>
+            <td colspan="5" bgcolor="#f1f5f9" style="background-color: #f1f5f9; padding: 12px 16px; text-align: left; font-size: 11px; color: #475569; border-top: 1px solid #cbd5e1; line-height: 1.5; word-break: keep-all; text-decoration: none;">
+                <b style="color: #1e293b; text-decoration: none;">※ 안내 및 주의사항:</b> 업체별로 각각 배당에 따라 동일한 과거 경기가 중복 카운팅되는 경우가 있기 때문에, 본 히스토리 표에서는 <b style="color: #1e293b; text-decoration: none;">동일 경기 중복을 제거</b>하여 표시하므로 상단에 작성된 동일 배당 매칭 데이터 경기 수와 다를 수 있습니다.
+            </td>
+        </tr>
+        <tr>
+            <td colspan="5" bgcolor="#f8fafc" style="background-color: #f8fafc; padding: 12px 16px; text-align: left; font-size: 11.5px; color: #475569; border-top: 1px solid #cbd5e1; line-height: 1.75; word-break: keep-all;">
+                <div style="font-weight: 800; color: #0f172a; margin-bottom: 4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
+                • 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>
+                • 제공되는 모든 통계 및 AI 시뮬레이션 지표는 과거 데이터와 해외 배당 흐름을 기반으로 한 순수 참고용 통계 자료입니다.<br>
+                • 스포츠 경기 특성상 돌발 변수(부상, 판정, 기후, 전술 변화 등)가 존재하므로 특정 결과의 적중을 확정하거나 보장하지 않습니다.<br>
+                • 본 자료를 바탕으로 행해진 모든 구매 및 판단에 대한 최종 책임은 이용자 본인에게 귀속되며, 채널 운영자는 일체의 민·형사상 손해배상 책임을 부담하지 않습니다.
+            </td>
+        </tr>
+    </table>
     """
     return html
 
@@ -312,19 +258,19 @@ def get_t3_preprocessed_bm_v3(bm_name, spreadsheet_id):
         }
     except Exception:
         return None
-
-
+# ==================== PART 1 끝 (엔터 1번 후 PART 2 붙여넣기) ====================
+# ==================== PART 2 시작 ====================
 def render_tab3(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
     st.subheader("🔬 3번 탭: 9대 북메이커 배당 입력 및 승률·핸디캡·언오버 자동 분석")
 
     scanner_sheet_name = "라운드스캔"
-    
+
     df_t3_scan = pd.DataFrame()
     try:
         df_t3_scan = load_sheet_data(scanner_sheet_name, spreadsheet_id)
     except Exception:
         pass
-    
+
     def safe_flt(val, default):
         try:
             res = float(str(val).replace("%", "").strip())
@@ -351,11 +297,11 @@ def render_tab3(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                         st.session_state.t2_target_league = str(r.get("리그명", "PL"))
                         st.session_state.t2_home_team = str(r.get("홈팀", ""))
                         st.session_state.t2_away_team = str(r.get("원정팀", ""))
-                        
+
                         st.session_state[f"t2_배트맨_h"] = float(safe_flt(r.get("배트맨_홈"), 0.0))
                         st.session_state[f"t2_배트맨_d"] = float(safe_flt(r.get("배트맨_무"), 0.0))
                         st.session_state[f"t2_배트맨_a"] = float(safe_flt(r.get("배트맨_원"), 0.0))
-                        
+
                         for obm in overseas_bookmakers:
                             st.session_state[f"t2_{obm}_h"] = float(safe_flt(r.get(f"{obm}_홈"), 0.0))
                             st.session_state[f"t2_{obm}_d"] = float(safe_flt(r.get(f"{obm}_무"), 0.0))
@@ -411,9 +357,9 @@ def render_tab3(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
     # =========================================================
     st.markdown("---")
     st.markdown("##### 🎯 과거 데이터 기반 핸디캡 & 언오버 확률 분석 기준점 설정 (불러온 경기 기준점 자동 반영)")
-    
+
     hc_col1, ou_col1 = st.columns(2)
-    
+
     with hc_col1:
         with st.container(border=True):
             st.markdown("**🎯 핸디캡 기준점 (복수 선택 가능 · -0.5~-5.0 ➔ 0.0 ➔ +0.5~+5.0)**")
@@ -473,7 +419,7 @@ def render_tab3(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
         rows_target = []
         matched_dict_all = {}
         matched_dict_target = {}
-        
+
         tot_bm = 0
         tot_payout = 0.0
         tot_m = 0
@@ -505,12 +451,12 @@ def render_tab3(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
 
             raw_inv = (1/h) + (1/d) + (1/a)
             payout = (1 / raw_inv) * 100
-            
+
             tot_payout += payout
             tot_bm += 1
 
             prep = get_t3_preprocessed_bm_v3(bm, spreadsheet_id)
-            
+
             h_str, d_str, a_str = "0.0%", "0.0%", "0.0%"
             ov_str, un_str = "0.0%", "0.0%"
             t_h_str, t_d_str, t_a_str = "0.0%", "0.0%", "0.0%"
@@ -666,11 +612,11 @@ def render_tab3(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
 
     st.markdown("### 🚀 동일 배당 승률 및 통계 분석 실행")
     st.info("💡 아래 버튼을 누르면 캐싱된 데이터를 활용해 즉시 승무패 및 언오버 분석을 수행합니다.")
-    
+
     if st.button("🔥 분석 시작하기", type="primary", use_container_width=True):
         with st.spinner("고속 매칭 분석을 수행 중입니다..."):
             df_all_league, matched_all, df_target_league, matched_target = run_full_analysis()
-            
+
             st.session_state["t3_analyzed"] = True
             st.session_state["t3_df_all"] = df_all_league
             st.session_state["t3_matched_all"] = matched_all
@@ -710,7 +656,7 @@ def render_tab3(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                         valid_h.append(oh)
                         valid_d.append(od)
                         valid_a.append(oa)
-                
+
                 if valid_h:
                     avg_oh = round(float(np.mean(valid_h)), 2)
                     avg_od = round(float(np.mean(valid_d)), 2)
@@ -718,7 +664,7 @@ def render_tab3(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                     o_odds_val = (avg_oh, avg_od, avg_oa)
                 else:
                     o_odds_val = (0.0, 0.0, 0.0)
-                
+
                 display_name = f"해외 종합평균 (유효 {len(valid_h)}개사)"
             else:
                 o_odds_val = odds_inputs_t2.get(sel_compare_target, (0.0, 0.0, 0.0))
@@ -813,7 +759,7 @@ def render_tab3(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                         hw_hc_cnt = 0
                         hd_hc_cnt = 0
                         aw_hc_cnt = 0
-                        
+
                         for hs, as_sc, _ in parsed_matches:
                             adjusted_home_score = hs + hc_val
                             if adjusted_home_score > as_sc:
@@ -822,7 +768,7 @@ def render_tab3(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                                 hd_hc_cnt += 1
                             else:
                                 aw_hc_cnt += 1
-                        
+
                         hc_stats_list.append({
                             "line": hc_val,
                             "count": valid_matches,
@@ -844,7 +790,7 @@ def render_tab3(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                     }
 
             card1_html = generate_naver_odds_with_handicap_infographic(
-                b_odds_val, display_name, o_odds_val, 
+                b_odds_val, display_name, o_odds_val,
                 league_name=target_league, home_team=t2_home_team.strip(), away_team=t2_away_team.strip(),
                 match_stats=match_stats_dict, hc_stats_list=hc_stats_list, ou_stats=ou_stats_dict
             )
@@ -855,14 +801,14 @@ def render_tab3(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
             st.caption("초록색 버튼을 클릭하여 순수 배당 비교 서식을 복사하세요!")
 
             card2_html = generate_naver_odds_infographic(
-                b_odds_val, display_name, o_odds_val, 
+                b_odds_val, display_name, o_odds_val,
                 league_name=target_league, home_team=t2_home_team.strip(), away_team=t2_away_team.strip()
             )
             render_clipboard_component(card2_html, "t2_clip_card2", height=450)
 
         st.markdown("---")
         st.subheader("📋 매칭된 과거 경기 상세 리스트 (업체별 전체 내역 & 인포그래픽)")
-        
+
         c_v1, c_v2 = st.columns(2)
         with c_v1:
             view_option = st.radio(
@@ -949,7 +895,7 @@ def render_tab3(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                     ou_line=ou_line_val,
                     scope_label=scope_lbl_str
                 )
-                dynamic_h = min(920, max(440, 280 + 54 * len(history_records)))
+                dynamic_h = min(980, max(500, 340 + 54 * len(history_records)))
                 render_clipboard_component(card3_html, "t3_clip_card3_history_v3", height=dynamic_h)
 
             for name, m_df in active_matched.items():
@@ -960,3 +906,4 @@ def render_tab3(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                     st.dataframe(m_df_norm[show_cols] if show_cols else m_df_norm, use_container_width=True, hide_index=True)
         else:
             st.info(f"💡 현재 선택된 조건에 일치(오차 범위 ±{tol})하는 과거 경기 데이터가 없습니다.")
+# ==================== PART 2 끝 ====================
