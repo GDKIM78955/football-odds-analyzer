@@ -87,13 +87,9 @@ def generate_naver_top20_ranking_infographic(
         rows_html += f"""
         <tr>
             <td bgcolor="{bg_row}" style="background-color: {bg_row}; padding: 11px 6px; text-align: center; vertical-align: middle; width: 11%; border-bottom: 1px solid #cbd5e1; white-space: nowrap;">
-                <table align="center" cellpadding="0" cellspacing="0" style="margin: 0 auto; border-collapse: collapse;">
-                    <tr>
-                        <td bgcolor="{rk_bg}" style="background-color: {rk_bg}; color: {rk_fg}; font-weight: 800; font-size: 12px; padding: 5px 9px; border-radius: 6px; white-space: nowrap; text-decoration: none;">
-                            {rk_txt}
-                        </td>
-                    </tr>
-                </table>
+                <span style="display: inline-block; background-color: {rk_bg}; color: {rk_fg}; font-weight: 800; font-size: 12px; padding: 5px 9px; border-radius: 6px; white-space: nowrap; text-decoration: none;">
+                    {rk_txt}
+                </span>
             </td>
             <td bgcolor="{bg_row}" style="background-color: {bg_row}; padding: 11px 6px; text-align: center; vertical-align: middle; width: 14%; border-bottom: 1px solid #cbd5e1; white-space: nowrap; text-decoration: none;">
                 <div style="font-size: 12px; color: #0f172a; font-weight: 800; text-decoration: none;">[{item['league']}]</div>
@@ -131,82 +127,68 @@ def generate_naver_top20_ranking_infographic(
         """
 
     html = f"""
-    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 720px; margin: 0 auto; background-color: #ffffff; border: 2px solid #1e293b; border-radius: 10px; overflow: hidden;">
-        <!-- 상단 배너 -->
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: #0f172a; color: #ffffff;">
-            <tr>
-                <td bgcolor="#0f172a" style="background-color: #0f172a; padding: 16px 20px; vertical-align: middle;">
-                    <div style="font-size: 11px; color: #fbbf24; font-weight: 800; letter-spacing: 0.5px; margin-bottom: 4px; text-decoration: none;">
-                        🏆 DAILY PRIORITY PICK RANKING (9-BOOKMAKER INTEGRATED)
-                    </div>
-                    <div style="font-size: 19px; font-weight: 800; color: #ffffff; word-break: keep-all; line-height: 1.3; text-decoration: none;">
-                        당일 최우선 주력픽 TOP {total_shown} 종합 랭킹
-                    </div>
-                    <div style="font-size: 12px; font-weight: 600; color: #cbd5e1; margin-top: 4px; word-break: keep-all; text-decoration: none;">
-                        9대 북메이커 과거 동일배당 매칭 데이터 통합 적중확률 순위 (최소 {min_cnt_used}건 이상 검증)
-                    </div>
-                </td>
-                <td bgcolor="#0f172a" style="background-color: #0f172a; padding: 16px 20px; text-align: right; vertical-align: middle; width: 130px; white-space: nowrap;">
-                    <table align="right" cellpadding="0" cellspacing="0" style="border-collapse: collapse;">
-                        <tr>
-                            <td bgcolor="#1e293b" style="background-color: #1e293b; border: 1px solid #475569; color: #fbbf24; font-size: 14px; font-weight: 800; padding: 8px 14px; border-radius: 6px; white-space: nowrap; text-decoration: none;">
-                                상위 {total_shown}경기
-                            </td>
-                        </tr>
-                    </table>
-                </td>
-            </tr>
-        </table>
-
-        <!-- 상단 3단 요약 바 -->
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: #f1f5f9; border-bottom: 1px solid #cbd5e1;">
-            <tr>
-                <td bgcolor="#f1f5f9" style="background-color: #f1f5f9; width: 34%; padding: 11px 10px; text-align: center; border-right: 1px solid #cbd5e1;">
-                    <div style="font-size: 11px; color: #475569; font-weight: 700; margin-bottom: 3px; text-decoration: none;">🎯 신뢰도 검증 기준</div>
-                    <div style="font-size: 13px; font-weight: 800; color: #0f172a; white-space: nowrap; text-decoration: none;">
-                        9개사 합산 <span style="color: #2563eb; text-decoration: none;">최소 {min_cnt_used}건↑</span>
-                    </div>
-                </td>
-                <td bgcolor="#f1f5f9" style="background-color: #f1f5f9; width: 33%; padding: 11px 10px; text-align: center; border-right: 1px solid #cbd5e1;">
-                    <div style="font-size: 11px; color: #475569; font-weight: 700; margin-bottom: 3px; text-decoration: none;">🔥 선정 픽 평균 적중률</div>
-                    <div style="font-size: 13px; font-weight: 800; color: #e11d48; white-space: nowrap; text-decoration: none;">
-                        평균 {avg_best_prob}%
-                    </div>
-                </td>
-                <td bgcolor="#f1f5f9" style="background-color: #f1f5f9; width: 33%; padding: 11px 10px; text-align: center;">
-                    <div style="font-size: 11px; color: #475569; font-weight: 700; margin-bottom: 3px; text-decoration: none;">📊 주력 종목 비중</div>
-                    <div style="font-size: 13px; font-weight: 800; color: #0f172a; white-space: nowrap; text-decoration: none;">
-                        승무패 {wdl_pick_cnt}건 · 언오버 {ou_pick_cnt}건
-                    </div>
-                </td>
-            </tr>
-        </table>
-
-        <!-- 메인 순위 테이블 -->
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <thead>
-                <tr>
-                    <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 6px; font-size: 12px; color: #1e293b; text-align: center; width: 11%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">순위</th>
-                    <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 6px; font-size: 12px; color: #1e293b; text-align: center; width: 14%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">리그 / 일자</th>
-                    <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 8px; font-size: 12px; color: #1e293b; text-align: center; width: 33%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">매치업 (홈 vs 원정)</th>
-                    <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 8px; font-size: 12px; color: #1e293b; text-align: center; width: 22%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">👑 1순위 추천픽 (확률)</th>
-                    <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 8px; font-size: 12px; color: #1e293b; text-align: center; width: 20%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">🥈 2순위 / 세부비율</th>
-                </tr>
-            </thead>
-            <tbody>
-                {rows_html}
-            </tbody>
-        </table>
-
-        <!-- 하단 주의사항 푸터 -->
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>
-                <td bgcolor="#f1f5f9" style="background-color: #f1f5f9; padding: 12px 16px; text-align: left; font-size: 11px; color: #475569; border-top: 1px solid #cbd5e1; line-height: 1.5; word-break: keep-all; text-decoration: none;">
-                    <b style="color: #1e293b; text-decoration: none;">※ 산출 기준 안내:</b> 위 순위는 당일 등록된 경기들을 대상으로 9개 배당 업체의 과거 동일배당 구간 데이터를 전수 대조하여, <b style="color: #1e293b; text-decoration: none;">최소 {min_cnt_used}건 이상 매칭된 항목(승/무/패 및 경기별 설정 언오버)</b> 중 적중 확률과 표본 수가 가장 높은 순서대로 산출한 데이터입니다.
-                </td>
-            </tr>
-        </table>
-    </div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 720px; margin: 0 auto; border-collapse: collapse; background-color: #ffffff; border: 2px solid #1e293b;">
+        <tr>
+            <td colspan="4" bgcolor="#0f172a" style="background-color: #0f172a; padding: 16px 20px; vertical-align: middle; text-align: left;">
+                <div style="font-size: 11px; color: #fbbf24; font-weight: 800; letter-spacing: 0.5px; margin-bottom: 4px; text-decoration: none;">
+                    🏆 DAILY PRIORITY PICK RANKING (9-BOOKMAKER INTEGRATED)
+                </div>
+                <div style="font-size: 19px; font-weight: 800; color: #ffffff; word-break: keep-all; line-height: 1.3; text-decoration: none;">
+                    당일 최우선 주력픽 TOP {total_shown} 종합 랭킹
+                </div>
+                <div style="font-size: 12px; font-weight: 600; color: #cbd5e1; margin-top: 4px; word-break: keep-all; text-decoration: none;">
+                    9대 북메이커 과거 동일배당 매칭 데이터 통합 적중확률 순위 (최소 {min_cnt_used}건 이상 검증)
+                </div>
+            </td>
+            <td colspan="1" bgcolor="#0f172a" style="background-color: #0f172a; padding: 16px 16px; text-align: right; vertical-align: middle; white-space: nowrap;">
+                <span style="display: inline-block; background-color: #1e293b; border: 1px solid #475569; color: #fbbf24; font-size: 14px; font-weight: 800; padding: 8px 14px; border-radius: 6px; white-space: nowrap; text-decoration: none;">
+                    상위 {total_shown}경기
+                </span>
+            </td>
+        </tr>
+        <tr>
+            <td colspan="2" bgcolor="#f1f5f9" style="background-color: #f1f5f9; padding: 11px 10px; text-align: center; border-right: 1px solid #cbd5e1; border-bottom: 1px solid #cbd5e1;">
+                <div style="font-size: 11px; color: #475569; font-weight: 700; margin-bottom: 3px; text-decoration: none;">🎯 신뢰도 검증 기준</div>
+                <div style="font-size: 13px; font-weight: 800; color: #0f172a; white-space: nowrap; text-decoration: none;">
+                    9개사 합산 <span style="color: #2563eb; text-decoration: none;">최소 {min_cnt_used}건↑</span>
+                </div>
+            </td>
+            <td colspan="1" bgcolor="#f1f5f9" style="background-color: #f1f5f9; padding: 11px 10px; text-align: center; border-right: 1px solid #cbd5e1; border-bottom: 1px solid #cbd5e1;">
+                <div style="font-size: 11px; color: #475569; font-weight: 700; margin-bottom: 3px; text-decoration: none;">🔥 선정 픽 평균 적중률</div>
+                <div style="font-size: 13px; font-weight: 800; color: #e11d48; white-space: nowrap; text-decoration: none;">
+                    평균 {avg_best_prob}%
+                </div>
+            </td>
+            <td colspan="2" bgcolor="#f1f5f9" style="background-color: #f1f5f9; padding: 11px 10px; text-align: center; border-bottom: 1px solid #cbd5e1;">
+                <div style="font-size: 11px; color: #475569; font-weight: 700; margin-bottom: 3px; text-decoration: none;">📊 주력 종목 비중</div>
+                <div style="font-size: 13px; font-weight: 800; color: #0f172a; white-space: nowrap; text-decoration: none;">
+                    승무패 {wdl_pick_cnt}건 · 언오버 {ou_pick_cnt}건
+                </div>
+            </td>
+        </tr>
+        <tr>
+            <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 6px; font-size: 12px; color: #1e293b; text-align: center; width: 11%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">순위</th>
+            <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 6px; font-size: 12px; color: #1e293b; text-align: center; width: 14%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">리그 / 일자</th>
+            <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 8px; font-size: 12px; color: #1e293b; text-align: center; width: 33%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">매치업 (홈 vs 원정)</th>
+            <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 8px; font-size: 12px; color: #1e293b; text-align: center; width: 22%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">👑 1순위 추천픽 (확률)</th>
+            <th bgcolor="#cbd5e1" style="background-color: #cbd5e1; padding: 9px 8px; font-size: 12px; color: #1e293b; text-align: center; width: 20%; border-top: 1px solid #94a3b8; border-bottom: 2px solid #94a3b8; text-decoration: none;">🥈 2순위 / 세부비율</th>
+        </tr>
+        {rows_html}
+        <tr>
+            <td colspan="5" bgcolor="#f1f5f9" style="background-color: #f1f5f9; padding: 12px 16px; text-align: left; font-size: 11px; color: #475569; border-top: 1px solid #cbd5e1; line-height: 1.5; word-break: keep-all; text-decoration: none;">
+                <b style="color: #1e293b; text-decoration: none;">※ 산출 기준 안내:</b> 위 순위는 당일 등록된 경기들을 대상으로 9개 배당 업체의 과거 동일배당 구간 데이터를 전수 대조하여, <b style="color: #1e293b; text-decoration: none;">최소 {min_cnt_used}건 이상 매칭된 항목(승/무/패 및 경기별 설정 언오버)</b> 중 적중 확률과 표본 수가 가장 높은 순서대로 산출한 데이터입니다.
+            </td>
+        </tr>
+        <tr>
+            <td colspan="5" bgcolor="#f8fafc" style="background-color: #f8fafc; padding: 12px 16px; text-align: left; font-size: 11.5px; color: #475569; border-top: 1px solid #cbd5e1; line-height: 1.75; word-break: keep-all;">
+                <div style="font-weight: 800; color: #0f172a; margin-bottom: 4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
+                • 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>
+                • 제공되는 모든 통계 및 AI 시뮬레이션 지표는 과거 데이터와 해외 배당 흐름을 기반으로 한 순수 참고용 통계 자료입니다.<br>
+                • 스포츠 경기 특성상 돌발 변수(부상, 판정, 기후, 전술 변화 등)가 존재하므로 특정 결과의 적중을 확정하거나 보장하지 않습니다.<br>
+                • 본 자료를 바탕으로 행해진 모든 구매 및 판단에 대한 최종 책임은 이용자 본인에게 귀속되며, 채널 운영자는 일체의 민·형사상 손해배상 책임을 부담하지 않습니다.
+            </td>
+        </tr>
+    </table>
     """
     return html
 
@@ -481,7 +463,7 @@ def render_tab6_top20(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                     ou_line=ou_used,
                     show_odds=show_odds_flag
                 )
-                ig_height = min(1150, max(450, 260 + 62 * len(ig_target_list)))
+                ig_height = min(1150, max(450, 320 + 62 * len(ig_target_list)))
                 render_clipboard_component(top20_ig_html, "top20_clip_ranking_ig", height=ig_height)
 
             st.markdown("---")
