@@ -2,10 +2,27 @@ import streamlit as str_st
 import json
 import streamlit.components.v1 as components
 
+DEFAULT_DISCLAIMER_HTML = """
+<table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 10px auto 0 auto; border-collapse: collapse; border: 1px solid #cbd5e1; background-color: #f8fafc;">
+    <tr>
+        <td style="padding: 12px 16px; font-size: 11.5px; color: #475569; line-height: 1.75; text-align: left;">
+            <div style="font-weight: 800; color: #0f172a; margin-bottom: 4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
+            • 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>
+            • 제공되는 모든 통계 및 AI 시뮬레이션 지표는 과거 데이터와 해외 배당 흐름을 기반으로 한 순수 참고용 통계 자료입니다.<br>
+            • 스포츠 경기 특성상 돌발 변수(부상, 판정, 기후, 전술 변화 등)가 존재하므로 특정 결과의 적중을 확정하거나 보장하지 않습니다.<br>
+            • 본 자료를 바탕으로 행해진 모든 구매 및 판단에 대한 최종 책임은 이용자 본인에게 귀속되며, 채널 운영자는 일체의 민·형사상 손해배상 책임을 부담하지 않습니다.
+        </td>
+    </tr>
+</table>
+"""
+
 # =========================================================
-# 🌟 네이버 블로그 원클릭 복사 렌더러 컴포넌트
+# 🌟 네이버 블로그 원클릭 복사 렌더러 컴포넌트 (전 탭 면책 조항 자동 부착)
 # =========================================================
 def render_clipboard_component(html_content, component_id, height=520):
+    if "이용 안내 및 법적 면책 조항" not in str(html_content):
+        html_content = f"{html_content}\n{DEFAULT_DISCLAIMER_HTML}"
+
     escaped_html = json.dumps(html_content)
     wrapper_html = f"""
     <!DOCTYPE html>
@@ -71,6 +88,7 @@ def render_clipboard_component(html_content, component_id, height=520):
     """
     components.html(wrapper_html, height=height, scrolling=True)
 
+
 # =========================================================
 # 📊 카드 1: 동일 배당 매칭 스코어 기반 (승무패 통계 + 복수 핸디캡[핸무포함] + 언오버) 인포그래픽
 # =========================================================
@@ -91,7 +109,7 @@ def generate_naver_odds_with_handicap_infographic(b_odds, overseas_name, o_odds,
         p_hw, p_dr, p_aw = "데이터 없음", "데이터 없음", "데이터 없음"
 
     lg_badge = f"<span style='background-color: #2563eb; color: #ffffff; padding: 2px 7px; border-radius: 4px; font-size: 11px; margin-right: 6px;'>{league_name}</span>" if league_name else ""
-    
+
     if home_team or away_team:
         match_title = f"<div style='font-size: 19px; font-weight: bold; color: #0f172a; margin-top: 4px;'><span style='color: #dc2626;'>{home_team}</span> <span style='font-size: 14px; color: #64748b;'>VS</span> <span style='color: #2563eb;'>{away_team}</span></div>"
     else:
@@ -138,7 +156,7 @@ def generate_naver_odds_with_handicap_infographic(b_odds, overseas_name, o_odds,
                 hw_cnt = hc_stats.get("home_win_cnt", 0)
                 hd_cnt = hc_stats.get("draw_cnt", 0)
                 aw_cnt = hc_stats.get("away_win_cnt", 0)
-                
+
                 line_str = f"+{line}" if line > 0 else str(line)
 
                 html += f"""
@@ -222,7 +240,7 @@ def generate_naver_odds_infographic(b_odds, overseas_name, o_odds, league_name="
     diff_a_str = f"+{diff_a}" if diff_a > 0 else f"{diff_a}"
 
     lg_badge = f"<span style='background-color: #2563eb; color: #ffffff; padding: 2px 7px; border-radius: 4px; font-size: 11px; margin-right: 6px;'>{league_name}</span>" if league_name else ""
-    
+
     if home_team or away_team:
         match_title = f"<div style='font-size: 19px; font-weight: bold; color: #0f172a; margin-top: 4px;'><span style='color: #dc2626;'>{home_team}</span> <span style='font-size: 14px; color: #64748b;'>VS</span> <span style='color: #2563eb;'>{away_team}</span></div>"
     else:
@@ -375,6 +393,7 @@ def generate_naver_team_stats_infographic(team_name, season, league, match_count
     """
     return html
 
+
 # =========================================================
 # ⚔️ 맞대결 인포그래픽 도표 생성 함수 (5번 탭용)
 # =========================================================
@@ -399,7 +418,7 @@ def generate_naver_match_infographic(home_team, away_team, stats_data, goal_df=N
                 </table>
 
                 <div style="font-size: 13px; font-weight: bold; color: #1e293b; margin-bottom: 8px;">⚔️ 양 팀 맞대결 세부 지표 비교 (우세팀 하이라이트)</div>
-                
+
                 <table border="1" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; font-size: 13px; text-align: center; border: 1px solid #cbd5e1; margin-bottom: 14px;">
                     <tr style="background-color: #f8fafc;">
                         <th style="padding: 8px; border: 1px solid #cbd5e1; color: #dc2626; width: 35%;">🔴 {home_team}</th>
@@ -464,6 +483,7 @@ def generate_naver_match_infographic(home_team, away_team, stats_data, goal_df=N
     </table>
     """
     return html
+
 
 # =========================================================
 # 🚑 부상자 인포그래픽 도표 생성 함수 (6번 탭용)
