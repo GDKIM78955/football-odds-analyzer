@@ -1151,8 +1151,39 @@ def _analyze_round_matchups(fixtures, df_rank, bm_lookup, spreadsheet_id, overse
 # ==================== PART 1 끝 (엔터 1번 후 PART 2 붙여넣기) ====================
 # ==================== PART 2 시작 ====================
 
+def _disclaimer_tr(colspan, is_dark=True, pure_blog=False):
+    """모든 블로그/카페 표 하단에 자동 부착되는 합법 안내 및 법적 면책 조항 행"""
+    lines = (
+        "• 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>"
+        "• 제공되는 모든 통계 및 AI 시뮬레이션 지표는 과거 데이터와 해외 배당 흐름을 기반으로 한 순수 참고용 통계 자료입니다.<br>"
+        "• 스포츠 경기 특성상 돌발 변수(부상, 판정, 기후, 전술 변화 등)가 존재하므로 특정 결과의 적중을 확정하거나 보장하지 않습니다.<br>"
+        "• 본 자료를 바탕으로 행해진 모든 구매 및 판단에 대한 최종 책임은 이용자 본인에게 귀속되며, 채널 운영자는 일체의 민·형사상 손해배상 책임을 부담하지 않습니다."
+    )
+    if pure_blog:
+        return f"""
+        <tr>
+            <td colspan="{colspan}" style="padding: 12px 14px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 11.5px; color: #4b5563; line-height: 1.75; text-align: left;">
+                <div style="font-weight: 800; color: #111827; margin-bottom: 4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
+                {lines}
+            </td>
+        </tr>
+        """
+    bg = "#0f172a" if is_dark else "#f1f5f9"
+    bd = "#334155" if is_dark else "#cbd5e1"
+    title_fg = "#94a3b8" if is_dark else "#1e293b"
+    body_fg = "#94a3b8" if is_dark else "#475569"
+    return f"""
+    <tr>
+        <td colspan="{colspan}" bgcolor="{bg}" style="background-color: {bg}; padding: 12px 18px; font-size: 11.5px; color: {body_fg}; line-height: 1.75; text-align: left; border-top: 1px solid {bd};">
+            <div style="font-weight: 800; color: {title_fg}; margin-bottom: 4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
+            {lines}
+        </td>
+    </tr>
+    """
+
+
 def generate_naver_power_ranking_infographic(df_top, season, league, sort_label, theme_mode="dark"):
-    """네이버 블로그/카페용 전체 팀 파워 랭킹 TOP N 인포그래픽 HTML (순위 변동 포함)"""
+    """네이버 블로그/카페용 전체 팀 파워 랭킹 TOP N 인포그래픽 HTML (단일 테이블 + 면책조항)"""
     is_dark = (theme_mode == "dark")
     p = {
         "wrap_bg": "#0b1120" if is_dark else "#ffffff",
@@ -1192,36 +1223,33 @@ def generate_naver_power_ranking_infographic(df_top, season, league, sort_label,
         """
 
     return f"""
-    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']}; border-radius: 12px; overflow: hidden;">
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: #0f172a; color: #ffffff;">
-            <tr>
-                <td bgcolor="#0f172a" style="padding: 18px 20px;">
-                    <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">🏆 POWER RANKING LEADERBOARD ({season} · {league})</div>
-                    <div style="font-size: 22px; font-weight: 800; color: #ffffff;">스카우팅 종합 파워 랭킹 TOP {len(df_top)}</div>
-                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">정렬 기준: {sort_label} · 리그별 분리 집계 · 직전 라운드 대비 순위 변동(▲/▼) 반영</div>
-                </td>
-            </tr>
-        </table>
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">순위</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">변동</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 8px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: left;">팀명 (리그)</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">등급</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">종합점수</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">전적 (승률)</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">최근 5경기</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">xGD</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">승 ROI</th>
-            </tr>
-            {rows_html}
-        </table>
-    </div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']};">
+        <tr>
+            <td colspan="9" bgcolor="#0f172a" style="background-color: #0f172a; padding: 18px 20px; text-align: left;">
+                <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">🏆 POWER RANKING LEADERBOARD ({season} · {league})</div>
+                <div style="font-size: 22px; font-weight: 800; color: #ffffff;">스카우팅 종합 파워 랭킹 TOP {len(df_top)}</div>
+                <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">정렬 기준: {sort_label} · 리그별 분리 집계 · 직전 라운드 대비 순위 변동(▲/▼) 반영</div>
+            </td>
+        </tr>
+        <tr>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">순위</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">변동</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 8px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: left;">팀명 (리그)</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">등급</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">종합점수</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">전적 (승률)</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">최근 5경기</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">xGD</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">승 ROI</th>
+        </tr>
+        {rows_html}
+        {_disclaimer_tr(9, is_dark=is_dark)}
+    </table>
     """
 
 
 def generate_naver_league_dna_infographic(df_dna, season, comp_type, theme_mode="dark"):
-    """네이버 블로그/카페용 리그별 DNA 대시보드 인포그래픽 HTML"""
+    """네이버 블로그/카페용 리그별 DNA 대시보드 인포그래픽 HTML (단일 테이블 + 면책조항)"""
     is_dark = (theme_mode == "dark")
     p = {
         "wrap_bg": "#0b1120" if is_dark else "#ffffff",
@@ -1258,34 +1286,31 @@ def generate_naver_league_dna_infographic(df_dna, season, comp_type, theme_mode=
         """
 
     return f"""
-    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']}; border-radius: 12px; overflow: hidden;">
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: #0f172a; color: #ffffff;">
-            <tr>
-                <td bgcolor="#0f172a" style="padding: 18px 20px;">
-                    <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">🌍 LEAGUE DNA DASHBOARD ({season} · {comp_type})</div>
-                    <div style="font-size: 22px; font-weight: 800; color: #ffffff;">주요 리그별 득점·승무패·정배 신뢰도 DNA 비교표</div>
-                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">어떤 리그가 다득점/무승부가 많고, 어떤 리그가 정배(≤1.7) 신뢰도가 높은지 한눈에 비교</div>
-                </td>
-            </tr>
-        </table>
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 8px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: left;">리그명 &amp; 성향</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">표본</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">평균득점</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">홈 / 무 / 원 비율</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">2.5 오버</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">전반0.5↑ / BTTS</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">정배(≤1.7) 적중</th>
-            </tr>
-            {rows_html}
-        </table>
-    </div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']};">
+        <tr>
+            <td colspan="7" bgcolor="#0f172a" style="background-color: #0f172a; padding: 18px 20px; text-align: left;">
+                <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">🌍 LEAGUE DNA DASHBOARD ({season} · {comp_type})</div>
+                <div style="font-size: 22px; font-weight: 800; color: #ffffff;">주요 리그별 득점·승무패·정배 신뢰도 DNA 비교표</div>
+                <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">어떤 리그가 다득점/무승부가 많고, 어떤 리그가 정배(≤1.7) 신뢰도가 높은지 한눈에 비교</div>
+            </td>
+        </tr>
+        <tr>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 8px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: left;">리그명 &amp; 성향</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">표본</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">평균득점</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">홈 / 무 / 원 비율</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">2.5 오버</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">전반0.5↑ / BTTS</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">정배(≤1.7) 적중</th>
+        </tr>
+        {rows_html}
+        {_disclaimer_tr(7, is_dark=is_dark)}
+    </table>
     """
 
 
 def generate_naver_round_rec_infographic(df_rec, theme_mode="dark"):
-    """네이버 블로그/카페용 이번 라운드 주목할 추천 매치 TOP 카드 (동일배당 ±0.03 · 환급마진 · +EV 포함)"""
+    """네이버 블로그/카페용 이번 라운드 주목할 추천 매치 TOP 카드 (단일 테이블 + 면책조항)"""
     is_dark = (theme_mode == "dark")
     p = {
         "wrap_bg": "#0b1120" if is_dark else "#ffffff",
@@ -1321,27 +1346,24 @@ def generate_naver_round_rec_infographic(df_rec, theme_mode="dark"):
         """
 
     return f"""
-    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']}; border-radius: 12px; overflow: hidden;">
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: #0f172a; color: #ffffff;">
-            <tr>
-                <td bgcolor="#0f172a" style="padding: 18px 20px;">
-                    <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">🎯 ROUND MATCHUP SPOTLIGHT</div>
-                    <div style="font-size: 22px; font-weight: 800; color: #ffffff;">이번 라운드 주목할 빅매치 &amp; 가치 배당 TOP {min(10, len(df_rec))}</div>
-                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">양 팀 6각형 지수 · 포아송 · 업체별 1:1 동일배당(±0.03) · 환급마진 · +EV 교차 분석</div>
-                </td>
-            </tr>
-        </table>
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">순위</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">리그</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 8px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: left;">대진 &amp; 포인트</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">포아송 예측 &amp; 동일배당(±0.03)</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">가치배당(+EV) &amp; 환급마진</th>
-            </tr>
-            {rows_html}
-        </table>
-    </div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']};">
+        <tr>
+            <td colspan="5" bgcolor="#0f172a" style="background-color: #0f172a; padding: 18px 20px; text-align: left;">
+                <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">🎯 ROUND MATCHUP SPOTLIGHT</div>
+                <div style="font-size: 22px; font-weight: 800; color: #ffffff;">이번 라운드 주목할 빅매치 &amp; 가치 배당 TOP {min(10, len(df_rec))}</div>
+                <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">양 팀 6각형 지수 · 포아송 · 업체별 1:1 동일배당(±0.03) · 환급마진 · +EV 교차 분석</div>
+            </td>
+        </tr>
+        <tr>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">순위</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">리그</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 8px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: left;">대진 &amp; 포인트</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">포아송 예측 &amp; 동일배당(±0.03)</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">가치배당(+EV) &amp; 환급마진</th>
+        </tr>
+        {rows_html}
+        {_disclaimer_tr(5, is_dark=is_dark)}
+    </table>
     """
 
 
@@ -1567,7 +1589,7 @@ def _build_3line_summary(rpt):
 
 
 def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
-    """네이버 블로그/카페용 1:1 매치 프리뷰 + 동일배당(±0.03) + 배당괴리 + xPts + 전반전 특화 + 최종픽"""
+    """네이버 블로그/카페용 1:1 매치 프리뷰 (단일 3열 테이블 구조 + 면책조항)"""
     is_dark = (theme_mode == "dark")
     p = {
         "wrap_bg": "#0b1120" if is_dark else "#ffffff",
@@ -1599,20 +1621,16 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
         a_fg = p["c_away"] if a_win else p["txt_body"]
         tot = abs(h_val) + abs(a_val)
         h_w = max(8, min(92, int(round((abs(h_val) / tot) * 100)))) if tot > 0 else 50
-        a_w = 100 - h_w
         return f"""
         <tr>
-            <td bgcolor="{bg}" style="padding: 10px 10px; width: 22%; font-size: 14px; font-weight: 800; color: {h_fg}; text-align: right; border-bottom: 1px solid {p['bd']};">{h_txt}</td>
-            <td bgcolor="{bg}" style="padding: 10px 8px; width: 56%; text-align: center; border-bottom: 1px solid {p['bd']};">
+            <td bgcolor="{bg}" style="padding: 10px 10px; width: 28%; font-size: 14px; font-weight: 800; color: {h_fg}; text-align: right; border-bottom: 1px solid {p['bd']};">{h_txt}</td>
+            <td bgcolor="{bg}" style="padding: 10px 8px; width: 44%; text-align: center; border-bottom: 1px solid {p['bd']};">
                 <div style="font-size: 12px; font-weight: 700; color: {p['txt_sub']}; margin-bottom: 5px;">{label}</div>
-                <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; height: 8px;">
-                    <tr>
-                        <td width="{h_w}%" bgcolor="{p['c_home']}" style="background-color: {p['c_home']}; height: 8px; border-radius: 4px 0 0 4px;"></td>
-                        <td width="{a_w}%" bgcolor="{p['c_away']}" style="background-color: {p['c_away']}; height: 8px; border-radius: 0 4px 4px 0;"></td>
-                    </tr>
-                </table>
+                <div style="width: 100%; height: 8px; background-color: {p['c_away']}; border-radius: 4px; overflow: hidden;">
+                    <div style="width: {h_w}%; height: 8px; background-color: {p['c_home']};"></div>
+                </div>
             </td>
-            <td bgcolor="{bg}" style="padding: 10px 10px; width: 22%; font-size: 14px; font-weight: 800; color: {a_fg}; text-align: left; border-bottom: 1px solid {p['bd']};">{a_txt}</td>
+            <td bgcolor="{bg}" style="padding: 10px 10px; width: 28%; font-size: 14px; font-weight: 800; color: {a_fg}; text-align: left; border-bottom: 1px solid {p['bd']};">{a_txt}</td>
         </tr>
         """
 
@@ -1632,112 +1650,93 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
     odds_str = f"배트맨 홈 {prev['bm_h']:.2f} · 무 {prev['bm_d']:.2f} · 원정 {prev['bm_a']:.2f}" if (prev["bm_h"] >= 1.01 and prev["bm_a"] >= 1.01) else "배당 미입력"
 
     return f"""
-    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']}; border-radius: 12px; overflow: hidden;">
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: #0f172a; color: #ffffff;">
-            <tr>
-                <td colspan="3" bgcolor="#0f172a" style="padding: 12px 16px 4px 16px; text-align: center; font-size: 12px; color: #fbbf24; font-weight: 800;">
-                    ⚔️ 1:1 MATCHUP PREVIEW &amp; POISSON PREDICTION ({prev['league']} · {prev['date']})
-                </td>
-            </tr>
-            <tr>
-                <td bgcolor="#0f172a" style="width: 40%; padding: 12px 10px 18px 16px; text-align: center; vertical-align: middle;">
-                    {_logo_tag(prev['h_logo'], prev['home'])}
-                    <div style="font-size: 20px; font-weight: 900; color: #38bdf8; margin-top: 6px;">{prev['home']}</div>
-                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 3px;">HOME · {prev['h_grade']}등급 ({prev['h_avg']}점) · {prev['h_r5']}</div>
-                </td>
-                <td bgcolor="#0f172a" style="width: 20%; padding: 12px 4px 18px 4px; text-align: center; vertical-align: middle;">
-                    <div style="font-size: 26px; font-weight: 900; color: #fbbf24;">VS</div>
-                    <div style="font-size: 11px; color: #94a3b8; margin-top: 4px;">{odds_str}</div>
-                </td>
-                <td bgcolor="#0f172a" style="width: 40%; padding: 12px 16px 18px 10px; text-align: center; vertical-align: middle;">
-                    {_logo_tag(prev['a_logo'], prev['away'])}
-                    <div style="font-size: 20px; font-weight: 900; color: #fb7185; margin-top: 6px;">{prev['away']}</div>
-                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 3px;">AWAY · {prev['a_grade']}등급 ({prev['a_avg']}점) · {prev['a_r5']}</div>
-                </td>
-            </tr>
-        </table>
-
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: {p['row_bg2']}; border-bottom: 1px solid {p['bd_strong']};">
-            <tr>
-                <td bgcolor="{p['row_bg2']}" style="padding: 14px 18px; font-size: 13.5px; color: {p['txt_body']}; line-height: 1.9;">
-                    <b style="color: {p['c_gold']};">🎲 포아송 예상 스코어 TOP 3:</b> {top3_html} &nbsp;(기대득점 {poiss['lam_h']} vs {poiss['lam_a']})<br>
-                    <b style="color: {p['txt_main']};">📊 동일배당 역대 흐름 (±0.03):</b> {prev['same_odds_summary']}<br>
-                    <b style="color: {p['txt_main']};">📡 배트맨 vs 해외 배당 시그널:</b> {prev['odds_div_summary']}<br>
-                    <b style="color: {p['txt_main']};">🔄 xPts 거품·불운 진단:</b> {prev['xpts_note']}<br>
-                    <b style="color: {p['txt_main']};">📐 기준점 예측:</b> 핸디({format_hc_label(prev['hc_line'])}) 홈 적중 <b style="color: {p['c_home']};">{poiss['hc_w_pct']}%</b> · 언오버({prev['ou_line']}) 오버 <b style="color: {p['c_green']};">{poiss['ov_pct']}%</b><br>
-                    <b style="color: {p['txt_main']};">💎 가치 배당(+EV) 탐지:</b> {ev_badges_html}<br>
-                    <b style="color: {p['txt_main']};">⚔️ 역대 맞대결(H2H):</b> {prev['h2h_summary']}
-                </td>
-            </tr>
-        </table>
-
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>
-                <th bgcolor="{p['sec_hdr_bg']}" style="padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
-                    ⬡ 양 팀 6각형 전력 비교 &amp; 포아송 승부 확률
-                </th>
-            </tr>
-            <tr>
-                <td bgcolor="{p['row_bg1']}" style="padding: 14px 12px; text-align: center; border-bottom: 1px solid {p['bd_strong']};">
-                    <img src="{prev['chart_uri']}" alt="Head to Head Preview Chart" style="width: 100%; max-width: 780px; height: auto; border-radius: 8px; border: 1px solid {p['bd']};" />
-                </td>
-            </tr>
-        </table>
-
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>
-                <th bgcolor="{p['sec_hdr_bg']}" colspan="3" style="padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
-                    ⚖️ TALE OF THE TAPE — 🔵 {prev['home']}(홈 성적) vs 🔴 {prev['away']}(원정 성적)
-                </th>
-            </tr>
-            {tape_html}
-        </table>
-
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>
-                <th bgcolor="{p['sec_hdr_bg']}" style="padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-top: 1px solid {p['bd_strong']}; border-bottom: 1px solid {p['bd_strong']};">
-                    ♟️ 전술·경기 양상 &amp; 전반전(HT) 0.5 오버 · 골 타이밍 상성
-                </th>
-            </tr>
-            <tr>
-                <td bgcolor="{p['row_bg1']}" style="padding: 13px 18px; font-size: 13.5px; color: {p['txt_body']}; line-height: 1.85; border-bottom: 1px solid {p['bd_strong']};">
-                    <b style="color: {p['txt_main']};">• 포메이션 &amp; 템포:</b> {prev['tactics_matchup']}<br>
-                    <b style="color: {p['txt_main']};">• 전반전(HT) 특화:</b> {prev['ht_note']}<br>
-                    <b style="color: {p['txt_main']};">• 골 타이밍 충돌:</b> {prev['goal_timing_note']}
-                </td>
-            </tr>
-        </table>
-
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>
-                <th bgcolor="#0f172a" style="padding: 10px 16px; font-size: 14px; color: #34d399; text-align: left;">
-                    🎯 최종 데이터 픽 &amp; 리스크 경고
-                </th>
-            </tr>
-            <tr>
-                <td bgcolor="{p['row_bg2']}" style="padding: 14px 18px; font-size: 14px; color: {p['txt_main']}; line-height: 1.9; border-bottom: 1px solid {p['bd_strong']};">
-                    <b style="color: {p['c_green']};">✅ 메인 픽:</b> {prev['main_pick']}<br>
-                    <b style="color: {p['c_home']};">📌 서브 픽:</b> {prev['sub_pick']}<br>
-                    <b style="color: {p['c_away']};">⚠️ 리스크 경고:</b> <span style="color: {p['txt_body']};">{prev['risk_warning']}</span>
-                </td>
-            </tr>
-        </table>
-
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>
-                <th bgcolor="#0f172a" style="padding: 9px 16px; font-size: 13px; color: #fbbf24; text-align: left;">
-                    📖 처음 보시는 분들을 위한 포아송 예측 &amp; +EV 쉬운 설명서
-                </th>
-            </tr>
-            <tr>
-                <td bgcolor="{p['row_bg1']}" style="padding: 12px 18px; font-size: 12.5px; color: {p['txt_body']}; line-height: 1.8;">
-                    <b style="color: {p['txt_main']};">① 포아송(Poisson) 승부 예측이란?</b> 홈팀의 공격력(xG)과 원정팀의 수비력(xGA)을 수학 확률 모델에 넣어 0:0부터 6:6까지 모든 스코어가 나올 확률을 계산한 뒤, 가장 유력한 스코어와 승·무·패 확률을 도출하는 유럽 축구 데이터 분석 표준 기법입니다.<br>
-                    <b style="color: {p['txt_main']};">② 가치 배당(+EV) &amp; 배당 시그널:</b> 데이터 확률보다 배트맨 배당이 후하면 (+EV·꿀배당), 반대로 배트맨이 해외보다 배당을 유독 낮췄으면(경계) 해당 결과를 강하게 의식하고 있다는 신호입니다.<br>
-                    <b style="color: {p['txt_main']};">③ 동일배당 역대 흐름(±0.03):</b> 배트맨 및 해외 8개사 각각 자기 배당과 유사(±0.03)했던 과거 경기에서 실제로 홈승·무승부·원정승이 몇 % 비율로 터졌는지 합산한 통계입니다.
-                </td>
-            </tr>
-        </table>
-    </div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']};">
+        <tr>
+            <td colspan="3" bgcolor="#0f172a" style="padding: 12px 16px 4px 16px; text-align: center; font-size: 12px; color: #fbbf24; font-weight: 800;">
+                ⚔️ 1:1 MATCHUP PREVIEW &amp; POISSON PREDICTION ({prev['league']} · {prev['date']})
+            </td>
+        </tr>
+        <tr>
+            <td bgcolor="#0f172a" style="width: 38%; padding: 12px 10px 18px 16px; text-align: center; vertical-align: middle;">
+                {_logo_tag(prev['h_logo'], prev['home'])}
+                <div style="font-size: 20px; font-weight: 900; color: #38bdf8; margin-top: 6px;">{prev['home']}</div>
+                <div style="font-size: 12px; color: #cbd5e1; margin-top: 3px;">HOME · {prev['h_grade']}등급 ({prev['h_avg']}점) · {prev['h_r5']}</div>
+            </td>
+            <td bgcolor="#0f172a" style="width: 24%; padding: 12px 4px 18px 4px; text-align: center; vertical-align: middle;">
+                <div style="font-size: 26px; font-weight: 900; color: #fbbf24;">VS</div>
+                <div style="font-size: 11px; color: #94a3b8; margin-top: 4px;">{odds_str}</div>
+            </td>
+            <td bgcolor="#0f172a" style="width: 38%; padding: 12px 16px 18px 10px; text-align: center; vertical-align: middle;">
+                {_logo_tag(prev['a_logo'], prev['away'])}
+                <div style="font-size: 20px; font-weight: 900; color: #fb7185; margin-top: 6px;">{prev['away']}</div>
+                <div style="font-size: 12px; color: #cbd5e1; margin-top: 3px;">AWAY · {prev['a_grade']}등급 ({prev['a_avg']}점) · {prev['a_r5']}</div>
+            </td>
+        </tr>
+        <tr>
+            <td colspan="3" bgcolor="{p['row_bg2']}" style="padding: 14px 18px; font-size: 13.5px; color: {p['txt_body']}; line-height: 1.9; border-bottom: 1px solid {p['bd_strong']}; text-align: left;">
+                <b style="color: {p['c_gold']};">🎲 포아송 예상 스코어 TOP 3:</b> {top3_html} &nbsp;(기대득점 {poiss['lam_h']} vs {poiss['lam_a']})<br>
+                <b style="color: {p['txt_main']};">📊 동일배당 역대 흐름 (±0.03):</b> {prev['same_odds_summary']}<br>
+                <b style="color: {p['txt_main']};">📡 배트맨 vs 해외 배당 시그널:</b> {prev['odds_div_summary']}<br>
+                <b style="color: {p['txt_main']};">🔄 xPts 거품·불운 진단:</b> {prev['xpts_note']}<br>
+                <b style="color: {p['txt_main']};">📐 기준점 예측:</b> 핸디({format_hc_label(prev['hc_line'])}) 홈 적중 <b style="color: {p['c_home']};">{poiss['hc_w_pct']}%</b> · 언오버({prev['ou_line']}) 오버 <b style="color: {p['c_green']};">{poiss['ov_pct']}%</b><br>
+                <b style="color: {p['txt_main']};">💎 가치 배당(+EV) 탐지:</b> {ev_badges_html}<br>
+                <b style="color: {p['txt_main']};">⚔️ 역대 맞대결(H2H):</b> {prev['h2h_summary']}
+            </td>
+        </tr>
+        <tr>
+            <th colspan="3" bgcolor="{p['sec_hdr_bg']}" style="padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
+                ⬡ 양 팀 6각형 전력 비교 &amp; 포아송 승부 확률
+            </th>
+        </tr>
+        <tr>
+            <td colspan="3" bgcolor="{p['row_bg1']}" style="padding: 14px 12px; text-align: center; border-bottom: 1px solid {p['bd_strong']};">
+                <img src="{prev['chart_uri']}" alt="Head to Head Preview Chart" style="width: 100%; max-width: 780px; height: auto; border-radius: 8px; border: 1px solid {p['bd']};" />
+            </td>
+        </tr>
+        <tr>
+            <th colspan="3" bgcolor="{p['sec_hdr_bg']}" style="padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
+                ⚖️ TALE OF THE TAPE — 🔵 {prev['home']}(홈 성적) vs 🔴 {prev['away']}(원정 성적)
+            </th>
+        </tr>
+        {tape_html}
+        <tr>
+            <th colspan="3" bgcolor="{p['sec_hdr_bg']}" style="padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-top: 1px solid {p['bd_strong']}; border-bottom: 1px solid {p['bd_strong']};">
+                ♟️ 전술·경기 양상 &amp; 전반전(HT) 0.5 오버 · 골 타이밍 상성
+            </th>
+        </tr>
+        <tr>
+            <td colspan="3" bgcolor="{p['row_bg1']}" style="padding: 13px 18px; font-size: 13.5px; color: {p['txt_body']}; line-height: 1.85; border-bottom: 1px solid {p['bd_strong']}; text-align: left;">
+                <b style="color: {p['txt_main']};">• 포메이션 &amp; 템포:</b> {prev['tactics_matchup']}<br>
+                <b style="color: {p['txt_main']};">• 전반전(HT) 특화:</b> {prev['ht_note']}<br>
+                <b style="color: {p['txt_main']};">• 골 타이밍 충돌:</b> {prev['goal_timing_note']}
+            </td>
+        </tr>
+        <tr>
+            <th colspan="3" bgcolor="#0f172a" style="padding: 10px 16px; font-size: 14px; color: #34d399; text-align: left;">
+                🎯 최종 데이터 픽 &amp; 리스크 경고
+            </th>
+        </tr>
+        <tr>
+            <td colspan="3" bgcolor="{p['row_bg2']}" style="padding: 14px 18px; font-size: 14px; color: {p['txt_main']}; line-height: 1.9; border-bottom: 1px solid {p['bd_strong']}; text-align: left;">
+                <b style="color: {p['c_green']};">✅ 메인 픽:</b> {prev['main_pick']}<br>
+                <b style="color: {p['c_home']};">📌 서브 픽:</b> {prev['sub_pick']}<br>
+                <b style="color: {p['c_away']};">⚠️ 리스크 경고:</b> <span style="color: {p['txt_body']};">{prev['risk_warning']}</span>
+            </td>
+        </tr>
+        <tr>
+            <th colspan="3" bgcolor="#0f172a" style="padding: 9px 16px; font-size: 13px; color: #fbbf24; text-align: left;">
+                📖 처음 보시는 분들을 위한 포아송 예측 &amp; +EV 쉬운 설명서
+            </th>
+        </tr>
+        <tr>
+            <td colspan="3" bgcolor="{p['row_bg1']}" style="padding: 12px 18px; font-size: 12.5px; color: {p['txt_body']}; line-height: 1.8; text-align: left;">
+                <b style="color: {p['txt_main']};">① 포아송(Poisson) 승부 예측이란?</b> 홈팀의 공격력(xG)과 원정팀의 수비력(xGA)을 수학 확률 모델에 넣어 0:0부터 6:6까지 모든 스코어가 나올 확률을 계산한 뒤, 가장 유력한 스코어와 승·무·패 확률을 도출하는 유럽 축구 데이터 분석 표준 기법입니다.<br>
+                <b style="color: {p['txt_main']};">② 가치 배당(+EV) &amp; 배당 시그널:</b> 데이터 확률보다 배트맨 배당이 후하면 (+EV·꿀배당), 반대로 배트맨이 해외보다 배당을 유독 낮췄으면(경계) 해당 결과를 강하게 의식하고 있다는 신호입니다.<br>
+                <b style="color: {p['txt_main']};">③ 동일배당 역대 흐름(±0.03):</b> 배트맨 및 해외 8개사 각각 자기 배당과 유사(±0.03)했던 과거 경기에서 실제로 홈승·무승부·원정승이 몇 % 비율로 터졌는지 합산한 통계입니다.
+            </td>
+        </tr>
+        {_disclaimer_tr(3, is_dark=is_dark)}
+    </table>
     """
 
 
@@ -1767,14 +1766,14 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
     }
 
     tags_html = "".join(
-        f"<td bgcolor='#1e293b' style='background-color: #1e293b; border: 1px solid #475569; color: #38bdf8; font-size: 12px; font-weight: 800; padding: 5px 10px; border-radius: 5px; white-space: nowrap; text-decoration: none;'>{t}</td><td width='6'></td>"
+        f"<span style='display: inline-block; background-color: #1e293b; border: 1px solid #475569; color: #38bdf8; font-size: 12px; font-weight: 800; padding: 4px 9px; border-radius: 5px; margin-right: 6px; margin-top: 6px;'>{t}</span>"
         for t in rpt["tags"][:5]
     )
 
     recent_cells = ""
     for res_ch in rpt["recent5_list"]:
         bg = "#2563eb" if res_ch == "승" else ("#10b981" if res_ch == "무" else "#e11d48")
-        recent_cells += f"<td bgcolor='{bg}' style='background-color: {bg}; color: #ffffff; font-size: 13px; font-weight: 800; padding: 5px 9px; border-radius: 5px; text-align: center; text-decoration: none;'>{res_ch}</td><td width='4'></td>"
+        recent_cells += f"<span style='display: inline-block; background-color: {bg}; color: #ffffff; font-size: 12px; font-weight: 800; padding: 4px 8px; border-radius: 5px; margin-left: 3px;'>{res_ch}</span>"
 
     logo_src = rpt.get("logo_src", "")
     is_transparent = rpt.get("logo_transparent", True)
@@ -1863,15 +1862,11 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
                     <div style="font-size: 13px; font-weight: 600; color: #cbd5e1; margin-top: 5px;">
                         총 {rpt['total_n']}경기 · {rpt['streak_text']} · {rpt['ha_gap_label']} · 종합 지수 {rpt['radar_avg']}점
                     </div>
-                    <table cellpadding="0" cellspacing="0" style="border-collapse: collapse; margin-top: 10px;">
-                        <tr>{tags_html}</tr>
-                    </table>
+                    <div style="margin-top: 4px;">{tags_html}</div>
                 </td>
                 <td bgcolor="#0f172a" style="background-color: #0f172a; padding: 20px 20px 20px 8px; text-align: right; vertical-align: middle; width: 165px; white-space: nowrap;">
                     <div style="font-size: 12px; color: #94a3b8; font-weight: 700; margin-bottom: 6px;">최근 5경기 흐름</div>
-                    <table align="right" cellpadding="0" cellspacing="0" style="border-collapse: collapse;">
-                        <tr>{recent_cells}</tr>
-                    </table>
+                    <div>{recent_cells}</div>
                 </td>
             </tr>
         </table>
@@ -1906,11 +1901,8 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
                     </div>
                 </td>
             </tr>
-        </table>
-
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
             <tr>
-                <td bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 12px 18px; font-size: 13.5px; color: {p['txt_body']}; line-height: 1.85; border-bottom: 1px solid {p['bd_strong']};">
+                <td colspan="3" bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 12px 18px; font-size: 13.5px; color: {p['txt_body']}; line-height: 1.85; border-top: 1px solid {p['bd_strong']};">
                     <div style="font-size: 12.5px; font-weight: 800; color: {p['c_gold']}; margin-bottom: 4px;">✍️ 스카우팅 3줄 핵심 총평</div>
                     {summary_html}
                 </td>
@@ -1999,7 +1991,6 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
                     <b style="color: {p['txt_main']};">• 시나리오 TOP3:</b> {top_htft_str}
                 </td>
             </tr>
-
             <tr>
                 <th bgcolor="{p['sec_hdr_bg']}" colspan="2" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
                     🎯 베팅 DNA · 사용자 설정 핸디캡/언오버 · 상대전력 &amp; 배당 반응도
@@ -2022,7 +2013,6 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
                     <b style="color: {p['txt_main']};">• 해외 8개사 일치도:</b> 의견일치 <b style="color: {p['txt_main']};">{rpt['ov_cons_pct']}</b> · 의견분분 <b style="color: {p['txt_main']};">{rpt['ov_div_pct']}</b>
                 </td>
             </tr>
-
             <tr>
                 <th bgcolor="{p['sec_hdr_bg']}" colspan="2" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
                     ♟️ 주력 전술 · 경기 스타일 · 점유율/득점대/수비 상성
@@ -2054,22 +2044,20 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
                 <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">배트맨 승배당</th>
             </tr>
             {log_rows_html}
-        </table>
-
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
             <tr>
-                <th bgcolor="#0f172a" style="background-color: #0f172a; padding: 10px 16px; font-size: 14px; color: #fbbf24; text-align: left; border-top: 1px solid {p['bd_strong']};">
+                <th colspan="6" bgcolor="#0f172a" style="background-color: #0f172a; padding: 10px 16px; font-size: 14px; color: #fbbf24; text-align: left; border-top: 1px solid {p['bd_strong']};">
                     📖 처음 보시는 분들을 위한 핵심 용어·지표 쉬운 설명서
                 </th>
             </tr>
             <tr>
-                <td bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 14px 18px; font-size: 13px; color: {p['txt_body']}; line-height: 1.85; border-top: 1px solid {p['bd']};">
+                <td colspan="6" bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 14px 18px; font-size: 13px; color: {p['txt_body']}; line-height: 1.85; border-top: 1px solid {p['bd']};">
                     <b style="color: {p['txt_main']};">① xG(기대득점) · xGA(기대실점) · xGD(기대득실차):</b> 슈팅 위치와 찬스 난이도로 계산한 "원래 나왔어야 할 골 수치"입니다.<br>
                     <b style="color: {p['txt_main']};">② xPts(기대승점):</b> 경기 내용(xG/xGA) 기준 원래 얻었어야 할 승점입니다. 실제 승점이 훨씬 높으면 <b>거품 주의</b>, xPts가 높으면 <b>불운/반등 가능성</b>을 의미합니다.<br>
                     <b style="color: {p['txt_main']};">③ 배당 수익률(ROI):</b> 매 경기 승리(또는 무승부)에 동일 금액을 걸었을 때의 누적 수익률입니다. (+)면 <b>배당 효자 팀</b>, (-)면 <b>거품 팀</b>입니다.<br>
                     <b style="color: {p['txt_main']};">④ 6각형 레이더 &amp; xGD 웨이브:</b> <b>ATK</b>(공격)·<b>DEF</b>(수비)·<b>CTL</b>(주도)·<b>FIN</b>(결정)·<b>MNT</b>(멘탈)·<b>VAL</b>(가치) 점수이며, 우측 웨이브는 최근 10경기 경기력 파동입니다.
                 </td>
             </tr>
+            {_disclaimer_tr(6, is_dark=is_dark)}
         </table>
     </div>
     """
@@ -2314,8 +2302,9 @@ def _fmt_cat_cell(r, col_key, fmt_type, p):
 
 
 def generate_naver_blog_pure_table_html(df_cat, title, subtitle, cols_meta, guide_lines):
-    """[네이버 블로그 저품질 방지용] 순수 HTML 텍스트 표 + 초보자 설명서"""
+    """[네이버 블로그 저품질 방지용] 단일 테이블 순수 HTML 표 + 초보자 설명서 + 면책조항"""
     p = {"txt": "#111827", "body": "#374151", "sub": "#6b7280", "blue": "#1d4ed8", "green": "#047857", "red": "#dc2626"}
+    total_cols = len(cols_meta) + 1
     th_html = "<th style='padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; color: #111827; text-align: center;'>순위</th>"
     for _, label, align, _ in cols_meta:
         th_html += f"<th style='padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; color: #111827; text-align: {align};'>{label}</th>"
@@ -2331,23 +2320,28 @@ def generate_naver_blog_pure_table_html(df_cat, title, subtitle, cols_meta, guid
 
     guide_html = "<br>".join(guide_lines)
     return f"""
-    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; color: #111827; background-color: #ffffff; padding: 12px;">
-        <h3 style="margin: 0 0 4px 0; font-size: 18px; color: #111827;">📊 {title}</h3>
-        <p style="margin: 0 0 12px 0; font-size: 12.5px; color: #4b5563;">{subtitle}</p>
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; border: 1px solid #d1d5db;">
-            <thead><tr>{th_html}</tr></thead>
-            <tbody>{rows_html}</tbody>
-        </table>
-        <div style="margin-top: 14px; padding: 12px 14px; background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 12.5px; color: #374151; line-height: 1.8;">
-            <div style="font-weight: 800; color: #111827; margin-bottom: 4px;">📖 처음 보시는 분들을 위한 지표 쉬운 설명서</div>
-            {guide_html}
-        </div>
-    </div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; border: 1px solid #d1d5db; background-color: #ffffff; color: #111827;">
+        <tr>
+            <td colspan="{total_cols}" style="padding: 14px 16px; border: 1px solid #d1d5db; background-color: #ffffff; text-align: left;">
+                <div style="font-size: 18px; font-weight: 800; color: #111827;">📊 {title}</div>
+                <div style="font-size: 12.5px; color: #4b5563; margin-top: 4px;">{subtitle}</div>
+            </td>
+        </tr>
+        <tr>{th_html}</tr>
+        {rows_html}
+        <tr>
+            <td colspan="{total_cols}" style="padding: 12px 14px; border: 1px solid #d1d5db; background-color: #f9fafb; font-size: 12.5px; color: #374151; line-height: 1.8; text-align: left;">
+                <div style="font-weight: 800; color: #111827; margin-bottom: 4px;">📖 처음 보시는 분들을 위한 지표 쉬운 설명서</div>
+                {guide_html}
+            </td>
+        </tr>
+        {_disclaimer_tr(total_cols, pure_blog=True)}
+    </table>
     """
 
 
 def generate_naver_cafe_category_infographic(df_cat, title, subtitle, cols_meta, guide_lines, theme_mode="dark"):
-    """[네이버 카페 PNG/이미지용] 프리미엄 다크/라이트 분야별 인포그래픽 + 초보자 설명서"""
+    """[네이버 카페 PNG/이미지용] 단일 테이블 프리미엄 분야별 인포그래픽 + 초보자 설명서 + 면책조항"""
     is_dark = (theme_mode == "dark")
     p = {
         "wrap_bg": "#0b1120" if is_dark else "#ffffff",
@@ -2365,6 +2359,7 @@ def generate_naver_cafe_category_infographic(df_cat, title, subtitle, cols_meta,
         "red": "#fb7185" if is_dark else "#e11d48",
     }
 
+    total_cols = len(cols_meta) + 1
     th_html = f"<th bgcolor='{p['tbl_hdr_bg']}' style='padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;'>순위</th>"
     for _, label, align, _ in cols_meta:
         th_html += f"<th bgcolor='{p['tbl_hdr_bg']}' style='padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: {align};'>{label}</th>"
@@ -2381,38 +2376,33 @@ def generate_naver_cafe_category_infographic(df_cat, title, subtitle, cols_meta,
 
     guide_html = "<br>".join(guide_lines)
     return f"""
-    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']}; border-radius: 12px; overflow: hidden;">
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: #0f172a; color: #ffffff;">
-            <tr>
-                <td bgcolor="#0f172a" style="padding: 18px 20px;">
-                    <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">🏆 CATEGORY SCOUTING LEADERBOARD</div>
-                    <div style="font-size: 22px; font-weight: 800; color: #ffffff;">{title}</div>
-                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">{subtitle}</div>
-                </td>
-            </tr>
-        </table>
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>{th_html}</tr>
-            {rows_html}
-        </table>
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>
-                <th bgcolor="#0f172a" style="padding: 9px 16px; font-size: 13px; color: #fbbf24; text-align: left;">
-                    📖 처음 보시는 분들을 위한 지표 쉬운 설명서
-                </th>
-            </tr>
-            <tr>
-                <td bgcolor="{p['row_bg2']}" style="padding: 12px 18px; font-size: 12.5px; color: {p['body']}; line-height: 1.8;">
-                    {guide_html}
-                </td>
-            </tr>
-        </table>
-    </div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']};">
+        <tr>
+            <td colspan="{total_cols}" bgcolor="#0f172a" style="background-color: #0f172a; padding: 18px 20px; text-align: left;">
+                <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">🏆 CATEGORY SCOUTING LEADERBOARD</div>
+                <div style="font-size: 22px; font-weight: 800; color: #ffffff;">{title}</div>
+                <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">{subtitle}</div>
+            </td>
+        </tr>
+        <tr>{th_html}</tr>
+        {rows_html}
+        <tr>
+            <th colspan="{total_cols}" bgcolor="#0f172a" style="padding: 9px 16px; font-size: 13px; color: #fbbf24; text-align: left;">
+                📖 처음 보시는 분들을 위한 지표 쉬운 설명서
+            </th>
+        </tr>
+        <tr>
+            <td colspan="{total_cols}" bgcolor="{p['row_bg2']}" style="padding: 12px 18px; font-size: 12.5px; color: {p['body']}; line-height: 1.8; text-align: left;">
+                {guide_html}
+            </td>
+        </tr>
+        {_disclaimer_tr(total_cols, is_dark=is_dark)}
+    </table>
     """
 
 
 def generate_naver_blog_round_rec_table_html(df_rec):
-    """[2번 탭 · 네이버 블로그 저품질 방지용] 이번 라운드 추천 빅매치 순수 HTML 표 + 초보자 설명서"""
+    """[2번 탭 · 네이버 블로그 저품질 방지용] 단일 테이블 추천 빅매치 순수 HTML 표 + 설명서 + 면책조항"""
     rows_html = ""
     for i, (_, r) in enumerate(df_rec.head(15).iterrows(), 1):
         bg = "#ffffff" if i % 2 == 1 else "#f9fafb"
@@ -2431,33 +2421,36 @@ def generate_naver_blog_round_rec_table_html(df_rec):
         """
 
     return f"""
-    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; color: #111827; background-color: #ffffff; padding: 12px;">
-        <h3 style="margin: 0 0 4px 0; font-size: 18px; color: #111827;">🎯 이번 라운드 주목할 빅매치 &amp; 가치 배당 TOP {min(15, len(df_rec))}</h3>
-        <p style="margin: 0 0 12px 0; font-size: 12.5px; color: #4b5563;">포아송 승부 예측 · 배트맨/해외 8개사 동일배당(±0.03) · 환급마진 · 가치배당(+EV) 교차 분석</p>
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; border: 1px solid #d1d5db;">
-            <thead>
-                <tr>
-                    <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">순위</th>
-                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">리그</th>
-                    <th style="padding: 8px 8px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: left;">대진 &amp; 포인트</th>
-                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">포아송 예측 &amp; 동일배당(±0.03)</th>
-                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">가치배당(+EV) &amp; 환급마진</th>
-                </tr>
-            </thead>
-            <tbody>{rows_html}</tbody>
-        </table>
-        <div style="margin-top: 14px; padding: 12px 14px; background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 12.5px; color: #374151; line-height: 1.8;">
-            <div style="font-weight: 800; color: #111827; margin-bottom: 4px;">📖 처음 보시는 분들을 위한 지표 쉬운 설명서</div>
-            ① <b>포아송 예측 &amp; 동일배당(±0.03):</b> 양 팀 기대득점(xG)으로 계산한 예상 스코어와, 과거 유사 배당(±0.03)에서 실제로 터진 승·무·패 비율입니다.<br>
-            ② <b>가치배당(+EV) &amp; 꿀마진:</b> 데이터 확률 대비 배트맨 배당이 후하게 책정된(+EV) 경기와 배트맨 환급률이 유독 높은(꿀마진) 경기를 표시합니다.<br>
-            ③ <b>무승부 유력:</b> 양 팀 무승부 비율이 높고 기대득점 합계가 낮아 0:0·1:1 접전 가능성이 큰 경기입니다.
-        </div>
-    </div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; border: 1px solid #d1d5db; background-color: #ffffff; color: #111827;">
+        <tr>
+            <td colspan="5" style="padding: 14px 16px; border: 1px solid #d1d5db; background-color: #ffffff; text-align: left;">
+                <div style="font-size: 18px; font-weight: 800; color: #111827;">🎯 이번 라운드 주목할 빅매치 &amp; 가치 배당 TOP {min(15, len(df_rec))}</div>
+                <div style="font-size: 12.5px; color: #4b5563; margin-top: 4px;">포아송 승부 예측 · 배트맨/해외 8개사 동일배당(±0.03) · 환급마진 · 가치배당(+EV) 교차 분석</div>
+            </td>
+        </tr>
+        <tr>
+            <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">순위</th>
+            <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">리그</th>
+            <th style="padding: 8px 8px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: left;">대진 &amp; 포인트</th>
+            <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">포아송 예측 &amp; 동일배당(±0.03)</th>
+            <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">가치배당(+EV) &amp; 환급마진</th>
+        </tr>
+        {rows_html}
+        <tr>
+            <td colspan="5" style="padding: 12px 14px; border: 1px solid #d1d5db; background-color: #f9fafb; font-size: 12.5px; color: #374151; line-height: 1.8; text-align: left;">
+                <div style="font-weight: 800; color: #111827; margin-bottom: 4px;">📖 처음 보시는 분들을 위한 지표 쉬운 설명서</div>
+                ① <b>포아송 예측 &amp; 동일배당(±0.03):</b> 양 팀 기대득점(xG)으로 계산한 예상 스코어와, 과거 유사 배당(±0.03)에서 실제로 터진 승·무·패 비율입니다.<br>
+                ② <b>가치배당(+EV) &amp; 꿀마진:</b> 데이터 확률 대비 배트맨 배당이 후하게 책정된(+EV) 경기와 배트맨 환급률이 유독 높은(꿀마진) 경기를 표시합니다.<br>
+                ③ <b>무승부 유력:</b> 양 팀 무승부 비율이 높고 기대득점 합계가 낮아 0:0·1:1 접전 가능성이 큰 경기입니다.
+            </td>
+        </tr>
+        {_disclaimer_tr(5, pure_blog=True)}
+    </table>
     """
 
 
 def generate_naver_blog_league_dna_table_html(df_dna, season, comp_type):
-    """[5번 탭 · 네이버 블로그 저품질 방지용] 리그별 DNA 비교 순수 HTML 표 + 초보자 설명서"""
+    """[5번 탭 · 네이버 블로그 저품질 방지용] 단일 테이블 리그별 DNA 비교 순수 HTML 표 + 설명서 + 면책조항"""
     rows_html = ""
     for i, (_, r) in enumerate(df_dna.iterrows(), 1):
         bg = "#ffffff" if i % 2 == 1 else "#f9fafb"
@@ -2477,35 +2470,38 @@ def generate_naver_blog_league_dna_table_html(df_dna, season, comp_type):
         """
 
     return f"""
-    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; color: #111827; background-color: #ffffff; padding: 12px;">
-        <h3 style="margin: 0 0 4px 0; font-size: 18px; color: #111827;">🌍 주요 리그별 득점·승무패·정배 신뢰도 DNA 비교표</h3>
-        <p style="margin: 0 0 12px 0; font-size: 12.5px; color: #4b5563;">{season} · {comp_type} 기준 · 리그별 다득점·무승부·정배(≤1.7) 적중 성향 한눈에 비교</p>
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; border: 1px solid #d1d5db;">
-            <thead>
-                <tr>
-                    <th style="padding: 8px 8px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: left;">리그명 &amp; 성향</th>
-                    <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">표본</th>
-                    <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">평균득점</th>
-                    <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">홈 / 무 / 원 비율</th>
-                    <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">2.5 오버</th>
-                    <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">전반0.5↑ / BTTS</th>
-                    <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">정배(≤1.7) 적중</th>
-                </tr>
-            </thead>
-            <tbody>{rows_html}</tbody>
-        </table>
-        <div style="margin-top: 14px; padding: 12px 14px; background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 12.5px; color: #374151; line-height: 1.8;">
-            <div style="font-weight: 800; color: #111827; margin-bottom: 4px;">📖 처음 보시는 분들을 위한 지표 쉬운 설명서</div>
-            ① <b>2.5 오버율 &amp; BTTS:</b> 경기 합산 3골 이상 나온 비율(2.5 오버)과 양 팀 모두 골을 넣은 비율(BTTS)입니다.<br>
-            ② <b>전반 0.5 오버:</b> 전반전 45분 안에 최소 1골 이상 터진 경기 비율로, 초반 흐름이 빠른 리그를 가려냅니다.<br>
-            ③ <b>정배(≤1.7) 적중:</b> 배트맨 1.70 이하 정배 팀이 실제로 승리한 비율입니다. 높으면 정배 신뢰 리그, 낮으면 이변이 잦은 리그입니다.
-        </div>
-    </div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; border: 1px solid #d1d5db; background-color: #ffffff; color: #111827;">
+        <tr>
+            <td colspan="7" style="padding: 14px 16px; border: 1px solid #d1d5db; background-color: #ffffff; text-align: left;">
+                <div style="font-size: 18px; font-weight: 800; color: #111827;">🌍 주요 리그별 득점·승무패·정배 신뢰도 DNA 비교표</div>
+                <div style="font-size: 12.5px; color: #4b5563; margin-top: 4px;">{season} · {comp_type} 기준 · 리그별 다득점·무승부·정배(≤1.7) 적중 성향 한눈에 비교</div>
+            </td>
+        </tr>
+        <tr>
+            <th style="padding: 8px 8px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: left;">리그명 &amp; 성향</th>
+            <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">표본</th>
+            <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">평균득점</th>
+            <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">홈 / 무 / 원 비율</th>
+            <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">2.5 오버</th>
+            <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">전반0.5↑ / BTTS</th>
+            <th style="padding: 8px 5px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">정배(≤1.7) 적중</th>
+        </tr>
+        {rows_html}
+        <tr>
+            <td colspan="7" style="padding: 12px 14px; border: 1px solid #d1d5db; background-color: #f9fafb; font-size: 12.5px; color: #374151; line-height: 1.8; text-align: left;">
+                <div style="font-weight: 800; color: #111827; margin-bottom: 4px;">📖 처음 보시는 분들을 위한 지표 쉬운 설명서</div>
+                ① <b>2.5 오버율 &amp; BTTS:</b> 경기 합산 3골 이상 나온 비율(2.5 오버)과 양 팀 모두 골을 넣은 비율(BTTS)입니다.<br>
+                ② <b>전반 0.5 오버:</b> 전반전 45분 안에 최소 1골 이상 터진 경기 비율로, 초반 흐름이 빠른 리그를 가려냅니다.<br>
+                ③ <b>정배(≤1.7) 적중:</b> 배트맨 1.70 이하 정배 팀이 실제로 승리한 비율입니다. 높으면 정배 신뢰 리그, 낮으면 이변이 잦은 리그입니다.
+            </td>
+        </tr>
+        {_disclaimer_tr(7, pure_blog=True)}
+    </table>
     """
 
 
 def generate_naver_blog_odds_bands_table_html(df_bands, league_label, season):
-    """[5번 탭 · 네이버 블로그 저품질 방지용] 배당 구간별 ROI & 함정 배당 순수 HTML 표 + 초보자 설명서"""
+    """[5번 탭 · 네이버 블로그 저품질 방지용] 단일 테이블 배당 구간별 ROI & 함정 배당 순수 HTML 표 + 설명서 + 면책조항"""
     rows_html = ""
     for i, (_, r) in enumerate(df_bands.iterrows(), 1):
         bg = "#ffffff" if i % 2 == 1 else "#f9fafb"
@@ -2526,34 +2522,37 @@ def generate_naver_blog_odds_bands_table_html(df_bands, league_label, season):
         """
 
     return f"""
-    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; color: #111827; background-color: #ffffff; padding: 12px;">
-        <h3 style="margin: 0 0 4px 0; font-size: 18px; color: #111827;">💰 배트맨 배당 구간별 수익률(ROI) &amp; 함정 배당 분석 ({league_label})</h3>
-        <p style="margin: 0 0 12px 0; font-size: 12.5px; color: #4b5563;">{season} 기준 · 초정배(≤1.40)부터 역배(&gt;3.00)까지 실제 적중률과 누적 수익률(ROI) 비교</p>
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; border: 1px solid #d1d5db;">
-            <thead>
-                <tr>
-                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">순위</th>
-                    <th style="padding: 8px 8px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: left;">리그명</th>
-                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">배당 구간</th>
-                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">표본수</th>
-                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">적중률</th>
-                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">ROI</th>
-                    <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">구간 판정</th>
-                </tr>
-            </thead>
-            <tbody>{rows_html}</tbody>
-        </table>
-        <div style="margin-top: 14px; padding: 12px 14px; background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 12.5px; color: #374151; line-height: 1.8;">
-            <div style="font-weight: 800; color: #111827; margin-bottom: 4px;">📖 처음 보시는 분들을 위한 지표 쉬운 설명서</div>
-            ① <b>ROI(수익률):</b> 해당 배당 구간에 매번 동일 금액을 베팅했을 때의 누적 수익률입니다. (+)면 장기적으로 수익이 나는 꿀구간입니다.<br>
-            ② <b>정배 함정 주의:</b> 초정배(≤1.40) 구간인데도 실제 적중률이 65% 미만으로 떨어져, 배당 대비 리스크가 큰 리그·구간을 뜻합니다.
-        </div>
-    </div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; border: 1px solid #d1d5db; background-color: #ffffff; color: #111827;">
+        <tr>
+            <td colspan="7" style="padding: 14px 16px; border: 1px solid #d1d5db; background-color: #ffffff; text-align: left;">
+                <div style="font-size: 18px; font-weight: 800; color: #111827;">💰 배트맨 배당 구간별 수익률(ROI) &amp; 함정 배당 분석 ({league_label})</div>
+                <div style="font-size: 12.5px; color: #4b5563; margin-top: 4px;">{season} 기준 · 초정배(≤1.40)부터 역배(&gt;3.00)까지 실제 적중률과 누적 수익률(ROI) 비교</div>
+            </td>
+        </tr>
+        <tr>
+            <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">순위</th>
+            <th style="padding: 8px 8px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: left;">리그명</th>
+            <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">배당 구간</th>
+            <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">표본수</th>
+            <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">적중률</th>
+            <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">ROI</th>
+            <th style="padding: 8px 6px; border: 1px solid #d1d5db; background-color: #f3f4f6; font-size: 13px; text-align: center;">구간 판정</th>
+        </tr>
+        {rows_html}
+        <tr>
+            <td colspan="7" style="padding: 12px 14px; border: 1px solid #d1d5db; background-color: #f9fafb; font-size: 12.5px; color: #374151; line-height: 1.8; text-align: left;">
+                <div style="font-weight: 800; color: #111827; margin-bottom: 4px;">📖 처음 보시는 분들을 위한 지표 쉬운 설명서</div>
+                ① <b>ROI(수익률):</b> 해당 배당 구간에 매번 동일 금액을 베팅했을 때의 누적 수익률입니다. (+)면 장기적으로 수익이 나는 꿀구간입니다.<br>
+                ② <b>정배 함정 주의:</b> 초정배(≤1.40) 구간인데도 실제 적중률이 65% 미만으로 떨어져, 배당 대비 리스크가 큰 리그·구간을 뜻합니다.
+            </td>
+        </tr>
+        {_disclaimer_tr(7, pure_blog=True)}
+    </table>
     """
 
 
 def generate_naver_cafe_odds_bands_infographic(df_bands, league_label, season, theme_mode="dark"):
-    """[5번 탭 · 네이버 카페 PNG/이미지용] 배당 구간별 ROI & 함정 배당 프리미엄 인포그래픽 + 초보자 설명서"""
+    """[5번 탭 · 네이버 카페 PNG/이미지용] 단일 테이블 배당 구간별 ROI & 함정 배당 인포그래픽 + 설명서 + 면책조항"""
     is_dark = (theme_mode == "dark")
     p = {
         "wrap_bg": "#0b1120" if is_dark else "#ffffff",
@@ -2591,42 +2590,37 @@ def generate_naver_cafe_odds_bands_infographic(df_bands, league_label, season, t
         """
 
     return f"""
-    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']}; border-radius: 12px; overflow: hidden;">
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: #0f172a; color: #ffffff;">
-            <tr>
-                <td bgcolor="#0f172a" style="padding: 18px 20px;">
-                    <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">💰 ODDS BAND ROI &amp; TRAP ANALYSIS ({season} · {league_label})</div>
-                    <div style="font-size: 22px; font-weight: 800; color: #ffffff;">배트맨 배당 구간별 수익률(ROI) &amp; 함정 배당 분석</div>
-                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">초정배(≤1.40)부터 역배(&gt;3.00)까지 실제 적중률과 누적 수익률(ROI) 비교</div>
-                </td>
-            </tr>
-        </table>
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">순위</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 8px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: left;">리그명</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">배당 구간</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">표본수</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">적중률</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">ROI</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">구간 판정</th>
-            </tr>
-            {rows_html}
-        </table>
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>
-                <th bgcolor="#0f172a" style="padding: 9px 16px; font-size: 13px; color: #fbbf24; text-align: left;">
-                    📖 처음 보시는 분들을 위한 지표 쉬운 설명서
-                </th>
-            </tr>
-            <tr>
-                <td bgcolor="{p['row_bg2']}" style="padding: 12px 18px; font-size: 12.5px; color: {p['txt_body']}; line-height: 1.8;">
-                    ① <b>ROI(수익률):</b> 해당 배당 구간에 매번 동일 금액을 베팅했을 때의 누적 수익률입니다. (+)면 장기적으로 수익이 나는 꿀구간입니다.<br>
-                    ② <b>정배 함정 주의:</b> 초정배(≤1.40) 구간인데도 실제 적중률이 65% 미만으로 떨어져, 배당 대비 리스크가 큰 리그·구간을 뜻합니다.
-                </td>
-            </tr>
-        </table>
-    </div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']};">
+        <tr>
+            <td colspan="7" bgcolor="#0f172a" style="background-color: #0f172a; padding: 18px 20px; text-align: left;">
+                <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">💰 ODDS BAND ROI &amp; TRAP ANALYSIS ({season} · {league_label})</div>
+                <div style="font-size: 22px; font-weight: 800; color: #ffffff;">배트맨 배당 구간별 수익률(ROI) &amp; 함정 배당 분석</div>
+                <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">초정배(≤1.40)부터 역배(&gt;3.00)까지 실제 적중률과 누적 수익률(ROI) 비교</div>
+            </td>
+        </tr>
+        <tr>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">순위</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 8px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: left;">리그명</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">배당 구간</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 5px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">표본수</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">적중률</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">ROI</th>
+            <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 9px 6px; font-size: 12px; color: {p['tbl_hdr_fg']}; text-align: center;">구간 판정</th>
+        </tr>
+        {rows_html}
+        <tr>
+            <th colspan="7" bgcolor="#0f172a" style="padding: 9px 16px; font-size: 13px; color: #fbbf24; text-align: left;">
+                📖 처음 보시는 분들을 위한 지표 쉬운 설명서
+            </th>
+        </tr>
+        <tr>
+            <td colspan="7" bgcolor="{p['row_bg2']}" style="padding: 12px 18px; font-size: 12.5px; color: {p['txt_body']}; line-height: 1.8; text-align: left;">
+                ① <b>ROI(수익률):</b> 해당 배당 구간에 매번 동일 금액을 베팅했을 때의 누적 수익률입니다. (+)면 장기적으로 수익이 나는 꿀구간입니다.<br>
+                ② <b>정배 함정 주의:</b> 초정배(≤1.40) 구간인데도 실제 적중률이 65% 미만으로 떨어져, 배당 대비 리스크가 큰 리그·구간을 뜻합니다.
+            </td>
+        </tr>
+        {_disclaimer_tr(7, is_dark=is_dark)}
+    </table>
     """
 
 # ==================== PART 2 끝 (엔터 1번 후 PART 3 붙여넣기) ====================
