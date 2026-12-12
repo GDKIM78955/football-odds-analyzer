@@ -1741,6 +1741,7 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
 
 
 def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
+    """네이버 블로그/카페용 개별 팀 종합 스카우팅 리포트 (42열 단일 테이블 + 면책조항)"""
     is_dark = (theme_mode == "dark")
 
     p = {
@@ -1778,21 +1779,23 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
     logo_src = rpt.get("logo_src", "")
     is_transparent = rpt.get("logo_transparent", True)
     if logo_src:
+        title_colspan = 27
         if is_transparent:
             logo_cell_html = f"""
-            <td bgcolor="#0f172a" style="background-color: #0f172a; padding: 18px 0 18px 20px; vertical-align: middle; width: 68px; text-align: center;">
+            <td colspan="5" bgcolor="#0f172a" style="background-color: #0f172a; padding: 18px 0 18px 18px; vertical-align: middle; text-align: center;">
                 <img src="{logo_src}" alt="{rpt['team']}" width="58" height="58" style="width: 58px; height: 58px; object-fit: contain; vertical-align: middle; border: 0;" />
             </td>
             """
         else:
             logo_cell_html = f"""
-            <td bgcolor="#0f172a" style="background-color: #0f172a; padding: 18px 0 18px 20px; vertical-align: middle; width: 68px;">
-                <div style="width: 58px; height: 58px; background-color: #ffffff; border-radius: 12px; text-align: center; line-height: 58px; padding: 4px; box-sizing: border-box;">
+            <td colspan="5" bgcolor="#0f172a" style="background-color: #0f172a; padding: 18px 0 18px 18px; vertical-align: middle; text-align: center;">
+                <div style="width: 58px; height: 58px; background-color: #ffffff; border-radius: 12px; text-align: center; line-height: 58px; padding: 4px; box-sizing: border-box; margin: 0 auto;">
                     <img src="{logo_src}" alt="{rpt['team']}" width="50" height="50" style="width: 50px; height: 50px; object-fit: contain; vertical-align: middle; border: 0;" />
                 </div>
             </td>
             """
     else:
+        title_colspan = 32
         logo_cell_html = ""
 
     top_scores_str = " / ".join([f"{sc} ({cnt}회)" for sc, cnt in rpt["top_scores"]]) if rpt["top_scores"] else "-"
@@ -1822,12 +1825,12 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
         odd_txt = f"{m['team_bm_odd']:.2f}" if m["team_bm_odd"] >= 1.01 else "-"
         log_rows_html += f"""
         <tr>
-            <td bgcolor="{bg_l}" style="background-color: {bg_l}; padding: 9px 6px; font-size: 13px; color: {p['txt_sub']}; text-align: center; border-bottom: 1px solid {p['bd']};">{m['date']}</td>
-            <td bgcolor="{bg_l}" style="background-color: {bg_l}; padding: 9px 6px; font-size: 13px; color: {p['txt_main']}; font-weight: 700; text-align: center; border-bottom: 1px solid {p['bd']};">{ha_badge}</td>
-            <td bgcolor="{bg_l}" style="background-color: {bg_l}; padding: 9px 10px; font-size: 13px; color: {p['txt_main']}; font-weight: 700; text-align: left; border-bottom: 1px solid {p['bd']};">{m['opp']}</td>
-            <td bgcolor="{bg_l}" style="background-color: {bg_l}; padding: 9px 6px; font-size: 14px; color: {res_fg_l}; font-weight: 800; text-align: center; border-bottom: 1px solid {p['bd']};">{int(m['gf'])}:{int(m['ga'])} ({m['res']})</td>
-            <td bgcolor="{bg_l}" style="background-color: {bg_l}; padding: 9px 6px; font-size: 13px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd']};">{m['xg']:.2f} / {m['xga']:.2f}</td>
-            <td bgcolor="{bg_l}" style="background-color: {bg_l}; padding: 9px 6px; font-size: 13px; color: {p['txt_main']}; font-weight: 700; text-align: center; border-bottom: 1px solid {p['bd']};">{odd_txt}</td>
+            <td colspan="7" bgcolor="{bg_l}" style="background-color: {bg_l}; padding: 9px 6px; font-size: 13px; color: {p['txt_sub']}; text-align: center; border-bottom: 1px solid {p['bd']};">{m['date']}</td>
+            <td colspan="5" bgcolor="{bg_l}" style="background-color: {bg_l}; padding: 9px 6px; font-size: 13px; color: {p['txt_main']}; font-weight: 700; text-align: center; border-bottom: 1px solid {p['bd']};">{ha_badge}</td>
+            <td colspan="11" bgcolor="{bg_l}" style="background-color: {bg_l}; padding: 9px 10px; font-size: 13px; color: {p['txt_main']}; font-weight: 700; text-align: left; border-bottom: 1px solid {p['bd']};">{m['opp']}</td>
+            <td colspan="7" bgcolor="{bg_l}" style="background-color: {bg_l}; padding: 9px 6px; font-size: 14px; color: {res_fg_l}; font-weight: 800; text-align: center; border-bottom: 1px solid {p['bd']};">{int(m['gf'])}:{int(m['ga'])} ({m['res']})</td>
+            <td colspan="6" bgcolor="{bg_l}" style="background-color: {bg_l}; padding: 9px 6px; font-size: 13px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd']};">{m['xg']:.2f} / {m['xga']:.2f}</td>
+            <td colspan="6" bgcolor="{bg_l}" style="background-color: {bg_l}; padding: 9px 6px; font-size: 13px; color: {p['txt_main']}; font-weight: 700; text-align: center; border-bottom: 1px solid {p['bd']};">{odd_txt}</td>
         </tr>
         """
 
@@ -1839,230 +1842,214 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
     h2h_row_html = ""
     if rpt.get("h2h_summary"):
         h2h_row_html = f"""
-            <tr>
-                <td bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 9px 16px; font-size: 13px; color: {p['c_gold']}; font-weight: 700; border-bottom: 1px solid {p['bd_strong']};">
-                    ⚔️ 맞대결(H2H) 미니 요약: <span style="color: {p['txt_main']};">{rpt['h2h_summary']}</span>
-                </td>
-            </tr>
+        <tr>
+            <td colspan="42" bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 9px 16px; font-size: 13px; color: {p['c_gold']}; font-weight: 700; border-bottom: 1px solid {p['bd_strong']}; text-align: left;">
+                ⚔️ 맞대결(H2H) 미니 요약: <span style="color: {p['txt_main']};">{rpt['h2h_summary']}</span>
+            </td>
+        </tr>
         """
 
     html = f"""
-    <div style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 820px; margin: 0 auto; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']}; border-radius: 12px; overflow: hidden;">
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: #0f172a; color: #ffffff;">
-            <tr>
-                {logo_cell_html}
-                <td bgcolor="#0f172a" style="background-color: #0f172a; padding: 20px 18px; vertical-align: middle;">
-                    <div style="font-size: 12px; color: #fbbf24; font-weight: 800; letter-spacing: 0.6px; margin-bottom: 5px;">
-                        📋 TEAM COMPREHENSIVE SCOUTING REPORT ({rpt['season']} · {rpt['league']})
-                    </div>
-                    <div style="font-size: 25px; font-weight: 800; color: #ffffff; line-height: 1.3;">
-                        {rpt['team']} 종합 전력 분석 리포트
-                        <span style="display: inline-block; background-color: {rpt['grade_color']}; color: #0f172a; font-size: 14px; font-weight: 900; padding: 2px 9px; border-radius: 6px; vertical-align: middle; margin-left: 6px;">{rpt['grade']}등급</span>
-                    </div>
-                    <div style="font-size: 13px; font-weight: 600; color: #cbd5e1; margin-top: 5px;">
-                        총 {rpt['total_n']}경기 · {rpt['streak_text']} · {rpt['ha_gap_label']} · 종합 지수 {rpt['radar_avg']}점
-                    </div>
-                    <div style="margin-top: 4px;">{tags_html}</div>
-                </td>
-                <td bgcolor="#0f172a" style="background-color: #0f172a; padding: 20px 20px 20px 8px; text-align: right; vertical-align: middle; width: 165px; white-space: nowrap;">
-                    <div style="font-size: 12px; color: #94a3b8; font-weight: 700; margin-bottom: 6px;">최근 5경기 흐름</div>
-                    <div>{recent_cells}</div>
-                </td>
-            </tr>
-        </table>
-
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; background-color: {p['kpi_bg']}; border-bottom: 1px solid {p['bd_strong']};">
-            <tr>
-                <td bgcolor="{p['kpi_bg']}" style="background-color: {p['kpi_bg']}; width: 34%; padding: 14px 10px; text-align: center; border-right: 1px solid {p['bd_strong']};">
-                    <div style="font-size: 12px; color: {p['txt_sub']}; font-weight: 700; margin-bottom: 4px;">📊 시즌 성적 &amp; 기대승점(xPts)</div>
-                    <div style="font-size: 17px; font-weight: 800; color: {p['txt_main']};">
-                        {rpt['w']}승 {rpt['d']}무 {rpt['l']}패 <span style="color: {p['c_blue']};">({rpt['win_pct']}%)</span>
-                    </div>
-                    <div style="font-size: 12px; color: {p['txt_sub']}; font-weight: 700; margin-top: 4px;">
-                        승점 {rpt['pts']}점 vs xPts {rpt['xpts']}점 (<span style="color: {xpts_fg};">{rpt['pts_diff']:+.1f}</span>)
-                    </div>
-                </td>
-                <td bgcolor="{p['kpi_bg']}" style="background-color: {p['kpi_bg']}; width: 33%; padding: 14px 10px; text-align: center; border-right: 1px solid {p['bd_strong']};">
-                    <div style="font-size: 12px; color: {p['txt_sub']}; font-weight: 700; margin-bottom: 4px;">⚽ 평균 득점 / 실점</div>
-                    <div style="font-size: 17px; font-weight: 800; color: {p['txt_main']};">
-                        <span style="color: {p['c_blue']};">{rpt['avg_gf']}골</span> / <span style="color: {p['c_red']};">{rpt['avg_ga']}실점</span>
-                    </div>
-                    <div style="font-size: 12px; color: {p['txt_sub']}; font-weight: 600; margin-top: 4px;">
-                        2득점↑ {rpt['gf2_pct']}% · 2실점↑ {rpt['ga2_pct']}% · CS {rpt['cs_pct']}%
-                    </div>
-                </td>
-                <td bgcolor="{p['kpi_bg']}" style="background-color: {p['kpi_bg']}; width: 33%; padding: 14px 10px; text-align: center;">
-                    <div style="font-size: 12px; color: {p['txt_sub']}; font-weight: 700; margin-bottom: 4px;">💰 배당 수익률 (배트맨 {rpt['bm_matched_n']}건)</div>
-                    <div style="font-size: 17px; font-weight: 800; color: {roi_fg};">
-                        승 ROI {rpt['roi_pct']:+.1f}%
-                    </div>
-                    <div style="font-size: 12px; color: {p['txt_sub']}; font-weight: 600; margin-top: 4px;">
-                        정배 승률 {rpt['fav_win_pct']}% · 역배 승점 {rpt['dog_pts_pct']}%
-                    </div>
-                </td>
-            </tr>
-            <tr>
-                <td colspan="3" bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 12px 18px; font-size: 13.5px; color: {p['txt_body']}; line-height: 1.85; border-top: 1px solid {p['bd_strong']};">
-                    <div style="font-size: 12.5px; font-weight: 800; color: {p['c_gold']}; margin-bottom: 4px;">✍️ 스카우팅 3줄 핵심 총평</div>
-                    {summary_html}
-                </td>
-            </tr>
-        </table>
-
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>
-                <th bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
-                    ⬡ 6각형 전력 레이더 &amp; 최근 경기력 모멘텀 (xGD 웨이브){compare_note}
-                </th>
-            </tr>
-            <tr>
-                <td bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 14px 12px 10px 12px; text-align: center;">
-                    <img src="{chart_uri}" alt="Scouting Radar and Momentum Wave" style="width: 100%; max-width: 780px; height: auto; border-radius: 8px; border: 1px solid {p['bd']};" />
-                </td>
-            </tr>
-            <tr>
-                <td bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 10px 16px; font-size: 12.5px; color: {p['txt_body']}; line-height: 1.75; border-top: 1px solid {p['bd']}; border-bottom: 1px solid {p['bd_strong']};">
-                    <b style="color: {p['txt_main']};">📌 좌측 6각형 세부 점수:</b> {radar_vals_txt}<br>
-                    <b style="color: {p['txt_main']};">🌊 우측 xGD 모멘텀 웨이브 보는 법:</b>
-                    최근 10경기의 기대득실차(xG-xGA) 흐름입니다.
-                    <b style="color: {p['c_green']};">0선 위(민트)</b>는 경기 압도, <b style="color: {p['c_red']};">0선 아래(레드)</b>는 열세이며, 꼭짓점 색상은 실제 승(파랑)·무(노랑)·패(빨강)입니다.
-                </td>
-            </tr>
-            {h2h_row_html}
-        </table>
-
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>
-                <th bgcolor="{p['sec_hdr_bg']}" colspan="7" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
-                    🏠 홈 vs 원정 정밀 비교표 (설정 언오버 {rpt['sel_ou']} 기준)
-                </th>
-            </tr>
-            <tr>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">구분</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">전적 (승률)</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">평균 득/실</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">xG / xGA</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">점유율</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">{rpt['sel_ou']} 오버</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">경기당 승점</th>
-            </tr>
-            <tr>
-                <td bgcolor="{p['row_bg1']}" style="padding: 10px 6px; font-size: 13px; font-weight: 800; color: {p['c_blue']}; text-align: center; border-bottom: 1px solid {p['bd']};">🏠 홈 ({rpt['h_n']}전)</td>
-                <td bgcolor="{p['row_bg1']}" style="padding: 10px 6px; font-size: 13px; font-weight: 700; color: {p['txt_main']}; text-align: center; border-bottom: 1px solid {p['bd']};">{rpt['hw']}승{rpt['hd']}무{rpt['hl']}패 ({rpt['h_win_pct']}%)</td>
-                <td bgcolor="{p['row_bg1']}" style="padding: 10px 6px; font-size: 13px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd']};">{rpt['h_gf']} / {rpt['h_ga']}</td>
-                <td bgcolor="{p['row_bg1']}" style="padding: 10px 6px; font-size: 13px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd']};">{rpt['h_xg']} / {rpt['h_xga']}</td>
-                <td bgcolor="{p['row_bg1']}" style="padding: 10px 6px; font-size: 13px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd']};">{rpt['h_poss']}%</td>
-                <td bgcolor="{p['row_bg1']}" style="padding: 10px 6px; font-size: 13px; color: {p['c_red']}; font-weight: 700; text-align: center; border-bottom: 1px solid {p['bd']};">{rpt['h_ov_pct']}%</td>
-                <td bgcolor="{p['row_bg1']}" style="padding: 10px 6px; font-size: 13px; font-weight: 800; color: {p['txt_main']}; text-align: center; border-bottom: 1px solid {p['bd']};">{rpt['h_ppg']}점</td>
-            </tr>
-            <tr>
-                <td bgcolor="{p['row_bg2']}" style="padding: 10px 6px; font-size: 13px; font-weight: 800; color: {p['c_red']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">🚗 원정 ({rpt['a_n']}전)</td>
-                <td bgcolor="{p['row_bg2']}" style="padding: 10px 6px; font-size: 13px; font-weight: 700; color: {p['txt_main']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">{rpt['aw']}승{rpt['ad']}무{rpt['al']}패 ({rpt['a_win_pct']}%)</td>
-                <td bgcolor="{p['row_bg2']}" style="padding: 10px 6px; font-size: 13px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">{rpt['a_gf']} / {rpt['a_ga']}</td>
-                <td bgcolor="{p['row_bg2']}" style="padding: 10px 6px; font-size: 13px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">{rpt['a_xg']} / {rpt['a_xga']}</td>
-                <td bgcolor="{p['row_bg2']}" style="padding: 10px 6px; font-size: 13px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">{rpt['a_poss']}%</td>
-                <td bgcolor="{p['row_bg2']}" style="padding: 10px 6px; font-size: 13px; color: {p['c_red']}; font-weight: 700; text-align: center; border-bottom: 1px solid {p['bd_strong']};">{rpt['a_ov_pct']}%</td>
-                <td bgcolor="{p['row_bg2']}" style="padding: 10px 6px; font-size: 13px; font-weight: 800; color: {p['txt_main']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">{rpt['a_ppg']}점</td>
-            </tr>
-        </table>
-
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>
-                <th bgcolor="{p['sec_hdr_bg']}" colspan="2" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
-                    ⚔️ 공격·수비·키퍼 퀄리티 &amp; 전·후반 패턴 · 멘탈 지표
-                </th>
-            </tr>
-            <tr>
-                <td bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; width: 50%; padding: 14px 16px; border-bottom: 1px solid {p['bd']}; border-right: 1px solid {p['bd']}; font-size: 14px; color: {p['txt_body']}; line-height: 1.85; vertical-align: top;">
-                    <b style="color: {p['txt_main']};">• xG 결정력:</b> xG {rpt['avg_xg']} vs 득점 {rpt['avg_gf']} (<b style="color: {xg_fg};">{rpt['xg_diff']:+.2f}</b>)<br>
-                    <b style="color: {p['txt_main']};">• xGA 수비력:</b> xGA {rpt['avg_xga']} vs 실점 {rpt['avg_ga']} (<b style="color: {xga_fg};">{rpt['xga_diff']:+.2f}</b>)<br>
-                    <b style="color: {p['txt_main']};">• 압도 지표:</b> xGD <b style="color: {p['txt_main']};">{rpt['xgd']:+.2f}</b> · 유효슈팅 마진 <b style="color: {p['txt_main']};">{rpt['sot_margin']:+.1f}회</b><br>
-                    <b style="color: {p['txt_main']};">• 공격 슈팅:</b> 슈팅당 xG <b style="color: {p['txt_main']};">{rpt['xg_per_shot']}</b> · 정확도 <b style="color: {p['txt_main']};">{rpt['shot_acc_pct']}%</b> · 전환율 <b style="color: {p['txt_main']};">{rpt['sot_conv_pct']}%</b><br>
-                    <b style="color: {p['txt_main']};">• 수비/키퍼:</b> 허용 xGA/슛 <b style="color: {p['txt_main']};">{rpt['xga_per_shot']}</b> · 선방률 <b style="color: {p['c_green']};">{rpt['gk_save_pct']}%</b><br>
-                    <b style="color: {p['txt_main']};">• 리그 순위:</b> 득점 <b style="color: {p['txt_main']};">{rpt['rank_gf']}</b> · 최소실점 <b style="color: {p['txt_main']};">{rpt['rank_ga']}</b> · xG <b style="color: {p['txt_main']};">{rpt['rank_xg']}</b>
-                </td>
-                <td bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; width: 50%; padding: 14px 16px; border-bottom: 1px solid {p['bd']}; font-size: 14px; color: {p['txt_body']}; line-height: 1.85; vertical-align: top;">
-                    <b style="color: {p['txt_main']};">• 전반 흐름:</b> 전반 득점률 <b style="color: {p['txt_main']};">{rpt['fh_score_pct']}%</b> · 전반 무실점 <b style="color: {p['txt_main']};">{rpt['fh_cs_pct']}%</b><br>
-                    <b style="color: {p['txt_main']};">• 후반 집중력:</b> 후반 득실마진 <b style="color: {p['txt_main']};">{rpt['sh_gd_avg']:+.2f}골</b> · 후반 실점비중 <b style="color: {p['txt_main']};">{rpt['sh_ga_share']}%</b><br>
-                    <b style="color: {p['txt_main']};">• 전반 리드 굳히기:</b> 승률 <b style="color: {p['c_blue']};">{rpt['ht_lead_win_pct']}%</b> ({rpt['ht_lead_str']})<br>
-                    <b style="color: {p['txt_main']};">• 전반 무승부 시:</b> 승 {rpt['ht_draw_w']}% · 무 {rpt['ht_draw_d']}% · 패 {rpt['ht_draw_l']}% ({rpt['ht_draw_n']}전)<br>
-                    <b style="color: {p['txt_main']};">• 전반 열세 반격:</b> 승점 획득 <b style="color: {p['c_green']};">{rpt['ht_trail_pts_pct']}%</b> ({rpt['ht_trail_str']})<br>
-                    <b style="color: {p['txt_main']};">• 기세/멘탈:</b> 승 직후 <b style="color: {p['txt_main']};">{rpt['after_win_pct']}</b> · 패 직후 반등 <b style="color: {p['txt_main']};">{rpt['bounce_win_pct']}</b> (무패 {rpt['bounce_unb_pct']})<br>
-                    <b style="color: {p['txt_main']};">• 시나리오 TOP3:</b> {top_htft_str}
-                </td>
-            </tr>
-            <tr>
-                <th bgcolor="{p['sec_hdr_bg']}" colspan="2" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
-                    🎯 베팅 DNA · 사용자 설정 핸디캡/언오버 · 상대전력 &amp; 배당 반응도
-                </th>
-            </tr>
-            <tr>
-                <td bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; width: 50%; padding: 14px 16px; border-bottom: 1px solid {p['bd']}; border-right: 1px solid {p['bd']}; font-size: 14px; color: {p['txt_body']}; line-height: 1.85; vertical-align: top;">
-                    <b style="color: {p['txt_main']};">• 설정 {rpt['sel_ou']} 언오버:</b> 오버 <b style="color: {p['c_red']};">{rpt['sel_ov_pct']}%</b> / 언더 <b style="color: {p['c_blue']};">{rpt['sel_un_pct']}%</b><br>
-                    <b style="color: {p['txt_main']};">• 기준점별 오버:</b> 1.5↑ <b style="color: {p['txt_main']};">{rpt['ov15_pct']}%</b> · 2.5↑ <b style="color: {p['txt_main']};">{rpt['ov25_pct']}%</b> · 3.5↑ <b style="color: {p['txt_main']};">{rpt['ov35_pct']}%</b><br>
-                    <b style="color: {p['txt_main']};">• 양팀득점(BTTS):</b> <b style="color: {p['txt_main']};">{rpt['btts_pct']}%</b> · 최다 스코어: {top_scores_str}<br>
-                    <b style="color: {p['txt_main']};">• 무승부 지수:</b> 무 {rpt['draw_pct']}% (0:0·1:1 {rpt['low_draw_cnt']}회) · 무 ROI <b style="color: {draw_roi_fg};">{rpt['draw_roi_pct']:+.1f}%</b><br>
-                    {hc_lines_html}
-                </td>
-                <td bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; width: 50%; padding: 14px 16px; border-bottom: 1px solid {p['bd']}; font-size: 14px; color: {p['txt_body']}; line-height: 1.85; vertical-align: top;">
-                    <b style="color: {p['txt_main']};">• 약팀 상대 (≤1.7):</b> 승률 <b style="color: {p['txt_main']};">{rpt['vs_weak_pct']}</b> ({rpt['vs_weak_rec']})<br>
-                    <b style="color: {p['txt_main']};">• 호각세 (1.7~2.8):</b> 승률 <b style="color: {p['txt_main']};">{rpt['vs_mid_pct']}</b> ({rpt['vs_mid_rec']})<br>
-                    <b style="color: {p['txt_main']};">• 강팀 상대 (&gt;2.8):</b> 승률 <b style="color: {p['txt_main']};">{rpt['vs_strong_pct']}</b> ({rpt['vs_strong_rec']})<br>
-                    <b style="color: {p['txt_main']};">• 정배 심화:</b> 정배 시 -1.0 마핸 <b style="color: {p['txt_main']};">{rpt['fav_m1_pct']}</b> · 초정배(≤1.5) 함정 <b style="color: {p['c_red']};">{rpt['trap_pct']}</b><br>
-                    <b style="color: {p['txt_main']};">• 배트맨 경계 vs 가치:</b> 경계 <b style="color: {p['c_blue']};">{rpt['bm_tight_pct']}</b> · 가치 <b style="color: {p['c_green']};">{rpt['bm_value_pct']}</b><br>
-                    <b style="color: {p['txt_main']};">• 해외 8개사 일치도:</b> 의견일치 <b style="color: {p['txt_main']};">{rpt['ov_cons_pct']}</b> · 의견분분 <b style="color: {p['txt_main']};">{rpt['ov_div_pct']}</b>
-                </td>
-            </tr>
-            <tr>
-                <th bgcolor="{p['sec_hdr_bg']}" colspan="2" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
-                    ♟️ 주력 전술 · 경기 스타일 · 점유율/득점대/수비 상성
-                </th>
-            </tr>
-            <tr>
-                <td bgcolor="{p['row_bg1']}" colspan="2" style="background-color: {p['row_bg1']}; padding: 14px 16px; border-bottom: 1px solid {p['bd_strong']}; font-size: 14px; color: {p['txt_body']}; line-height: 1.85;">
-                    <b style="color: {p['txt_main']};">• 주력 포메이션:</b> {tac_html} &nbsp;(전술 유연성: 총 <b style="color: {p['txt_main']};">{rpt['tac_cnt']}종</b> · 주력 비중 <b style="color: {p['txt_main']};">{rpt['main_tac_pct']}%</b>)<br>
-                    <b style="color: {p['txt_main']};">• 경기 스타일:</b> 평균 점유율 <b style="color: {p['txt_main']};">{rpt['avg_poss']}%</b> · 패스 <b style="color: {p['txt_main']};">{rpt['avg_pass']}%</b> · 경고 <b style="color: {p['txt_main']};">{rpt['avg_yc']}장</b>(퇴장 {rpt['tot_rc']}회) · 상대 경고 유도 <b style="color: {p['txt_main']};">{rpt['opp_avg_yc']}장</b><br>
-                    <b style="color: {p['txt_main']};">• 점유율별 승률:</b> 지공형(55%↑) <b style="color: {p['txt_main']};">{rpt['pos_high_str']}</b> &nbsp;|&nbsp; 역습형(45%↓) <b style="color: {p['txt_main']};">{rpt['pos_low_str']}</b><br>
-                    <b style="color: {p['txt_main']};">• 경기 양상별:</b> 화력전(3골↑) 승률 <b style="color: {p['txt_main']};">{rpt['high_g_win']}</b> &nbsp;|&nbsp; 진흙탕(2골↓) 승률 <b style="color: {p['txt_main']};">{rpt['low_g_win']}</b> &nbsp;|&nbsp; 1골차↓ 접전 <b style="color: {p['txt_main']};">{rpt['tight_g_pct']}%</b> · 4골↑ 난타전 <b style="color: {p['txt_main']};">{rpt['wild_g_pct']}%</b><br>
-                    <b style="color: {p['txt_main']};">• 상대 수비 상성:</b> vs 3백 <b style="color: {p['txt_main']};">{rpt['vs_3b_str']}</b> &nbsp;|&nbsp; vs 4백 <b style="color: {p['txt_main']};">{rpt['vs_4b_str']}</b> &nbsp;|&nbsp; 최근 5경기 폼: 득점 {rpt['r5_gf']} ({rpt['r5_gf_diff']:+.2f}) · xG {rpt['r5_xg']} ({rpt['r5_xg_diff']:+.2f})
-                </td>
-            </tr>
-        </table>
-
-        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-            <tr>
-                <th bgcolor="{p['sec_hdr_bg']}" colspan="6" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
-                    📅 최근 5경기 상세 매치 로그
-                </th>
-            </tr>
-            <tr>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">날짜</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">장소</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 10px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd']};">상대팀</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">스코어</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">xG / xGA</th>
-                <th bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">배트맨 승배당</th>
-            </tr>
-            {log_rows_html}
-            <tr>
-                <th colspan="6" bgcolor="#0f172a" style="background-color: #0f172a; padding: 10px 16px; font-size: 14px; color: #fbbf24; text-align: left; border-top: 1px solid {p['bd_strong']};">
-                    📖 처음 보시는 분들을 위한 핵심 용어·지표 쉬운 설명서
-                </th>
-            </tr>
-            <tr>
-                <td colspan="6" bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 14px 18px; font-size: 13px; color: {p['txt_body']}; line-height: 1.85; border-top: 1px solid {p['bd']};">
-                    <b style="color: {p['txt_main']};">① xG(기대득점) · xGA(기대실점) · xGD(기대득실차):</b> 슈팅 위치와 찬스 난이도로 계산한 "원래 나왔어야 할 골 수치"입니다.<br>
-                    <b style="color: {p['txt_main']};">② xPts(기대승점):</b> 경기 내용(xG/xGA) 기준 원래 얻었어야 할 승점입니다. 실제 승점이 훨씬 높으면 <b>거품 주의</b>, xPts가 높으면 <b>불운/반등 가능성</b>을 의미합니다.<br>
-                    <b style="color: {p['txt_main']};">③ 배당 수익률(ROI):</b> 매 경기 승리(또는 무승부)에 동일 금액을 걸었을 때의 누적 수익률입니다. (+)면 <b>배당 효자 팀</b>, (-)면 <b>거품 팀</b>입니다.<br>
-                    <b style="color: {p['txt_main']};">④ 6각형 레이더 &amp; xGD 웨이브:</b> <b>ATK</b>(공격)·<b>DEF</b>(수비)·<b>CTL</b>(주도)·<b>FIN</b>(결정)·<b>MNT</b>(멘탈)·<b>VAL</b>(가치) 점수이며, 우측 웨이브는 최근 10경기 경기력 파동입니다.
-                </td>
-            </tr>
-            {_disclaimer_tr(6, is_dark=is_dark)}
-        </table>
-    </div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']};">
+        <tr>
+            {logo_cell_html}
+            <td colspan="{title_colspan}" bgcolor="#0f172a" style="background-color: #0f172a; padding: 20px 18px; vertical-align: middle; text-align: left;">
+                <div style="font-size: 12px; color: #fbbf24; font-weight: 800; letter-spacing: 0.6px; margin-bottom: 5px;">
+                    📋 TEAM COMPREHENSIVE SCOUTING REPORT ({rpt['season']} · {rpt['league']})
+                </div>
+                <div style="font-size: 25px; font-weight: 800; color: #ffffff; line-height: 1.3;">
+                    {rpt['team']} 종합 전력 분석 리포트
+                    <span style="display: inline-block; background-color: {rpt['grade_color']}; color: #0f172a; font-size: 14px; font-weight: 900; padding: 2px 9px; border-radius: 6px; vertical-align: middle; margin-left: 6px;">{rpt['grade']}등급</span>
+                </div>
+                <div style="font-size: 13px; font-weight: 600; color: #cbd5e1; margin-top: 5px;">
+                    총 {rpt['total_n']}경기 · {rpt['streak_text']} · {rpt['ha_gap_label']} · 종합 지수 {rpt['radar_avg']}점
+                </div>
+                <div style="margin-top: 4px;">{tags_html}</div>
+            </td>
+            <td colspan="10" bgcolor="#0f172a" style="background-color: #0f172a; padding: 20px 18px 20px 8px; text-align: right; vertical-align: middle; white-space: nowrap;">
+                <div style="font-size: 12px; color: #94a3b8; font-weight: 700; margin-bottom: 6px;">최근 5경기 흐름</div>
+                <div>{recent_cells}</div>
+            </td>
+        </tr>
+        <tr>
+            <td colspan="14" bgcolor="{p['kpi_bg']}" style="background-color: {p['kpi_bg']}; padding: 14px 10px; text-align: center; border-right: 1px solid {p['bd_strong']}; border-bottom: 1px solid {p['bd_strong']};">
+                <div style="font-size: 12px; color: {p['txt_sub']}; font-weight: 700; margin-bottom: 4px;">📊 시즌 성적 &amp; 기대승점(xPts)</div>
+                <div style="font-size: 17px; font-weight: 800; color: {p['txt_main']};">
+                    {rpt['w']}승 {rpt['d']}무 {rpt['l']}패 <span style="color: {p['c_blue']};">({rpt['win_pct']}%)</span>
+                </div>
+                <div style="font-size: 12px; color: {p['txt_sub']}; font-weight: 700; margin-top: 4px;">
+                    승점 {rpt['pts']}점 vs xPts {rpt['xpts']}점 (<span style="color: {xpts_fg};">{rpt['pts_diff']:+.1f}</span>)
+                </div>
+            </td>
+            <td colspan="14" bgcolor="{p['kpi_bg']}" style="background-color: {p['kpi_bg']}; padding: 14px 10px; text-align: center; border-right: 1px solid {p['bd_strong']}; border-bottom: 1px solid {p['bd_strong']};">
+                <div style="font-size: 12px; color: {p['txt_sub']}; font-weight: 700; margin-bottom: 4px;">⚽ 평균 득점 / 실점</div>
+                <div style="font-size: 17px; font-weight: 800; color: {p['txt_main']};">
+                    <span style="color: {p['c_blue']};">{rpt['avg_gf']}골</span> / <span style="color: {p['c_red']};">{rpt['avg_ga']}실점</span>
+                </div>
+                <div style="font-size: 12px; color: {p['txt_sub']}; font-weight: 600; margin-top: 4px;">
+                    2득점↑ {rpt['gf2_pct']}% · 2실점↑ {rpt['ga2_pct']}% · CS {rpt['cs_pct']}%
+                </div>
+            </td>
+            <td colspan="14" bgcolor="{p['kpi_bg']}" style="background-color: {p['kpi_bg']}; padding: 14px 10px; text-align: center; border-bottom: 1px solid {p['bd_strong']};">
+                <div style="font-size: 12px; color: {p['txt_sub']}; font-weight: 700; margin-bottom: 4px;">💰 배당 수익률 (배트맨 {rpt['bm_matched_n']}건)</div>
+                <div style="font-size: 17px; font-weight: 800; color: {roi_fg};">
+                    승 ROI {rpt['roi_pct']:+.1f}%
+                </div>
+                <div style="font-size: 12px; color: {p['txt_sub']}; font-weight: 600; margin-top: 4px;">
+                    정배 승률 {rpt['fav_win_pct']}% · 역배 승점 {rpt['dog_pts_pct']}%
+                </div>
+            </td>
+        </tr>
+        <tr>
+            <td colspan="42" bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 12px 18px; font-size: 13.5px; color: {p['txt_body']}; line-height: 1.85; border-bottom: 1px solid {p['bd_strong']}; text-align: left;">
+                <div style="font-size: 12.5px; font-weight: 800; color: {p['c_gold']}; margin-bottom: 4px;">✍️ 스카우팅 3줄 핵심 총평</div>
+                {summary_html}
+            </td>
+        </tr>
+        <tr>
+            <th colspan="42" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
+                ⬡ 6각형 전력 레이더 &amp; 최근 경기력 모멘텀 (xGD 웨이브){compare_note}
+            </th>
+        </tr>
+        <tr>
+            <td colspan="42" bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 14px 12px 10px 12px; text-align: center;">
+                <img src="{chart_uri}" alt="Scouting Radar and Momentum Wave" style="width: 100%; max-width: 780px; height: auto; border-radius: 8px; border: 1px solid {p['bd']};" />
+            </td>
+        </tr>
+        <tr>
+            <td colspan="42" bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 10px 16px; font-size: 12.5px; color: {p['txt_body']}; line-height: 1.75; border-top: 1px solid {p['bd']}; border-bottom: 1px solid {p['bd_strong']}; text-align: left;">
+                <b style="color: {p['txt_main']};">📌 좌측 6각형 세부 점수:</b> {radar_vals_txt}<br>
+                <b style="color: {p['txt_main']};">🌊 우측 xGD 모멘텀 웨이브 보는 법:</b>
+                최근 10경기의 기대득실차(xG-xGA) 흐름입니다.
+                <b style="color: {p['c_green']};">0선 위(민트)</b>는 경기 압도, <b style="color: {p['c_red']};">0선 아래(레드)</b>는 열세이며, 꼭짓점 색상은 실제 승(파랑)·무(노랑)·패(빨강)입니다.
+            </td>
+        </tr>
+        {h2h_row_html}
+        <tr>
+            <th colspan="42" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
+                🏠 홈 vs 원정 정밀 비교표 (설정 언오버 {rpt['sel_ou']} 기준)
+            </th>
+        </tr>
+        <tr>
+            <th colspan="6" bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">구분</th>
+            <th colspan="6" bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">전적 (승률)</th>
+            <th colspan="6" bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">평균 득/실</th>
+            <th colspan="6" bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">xG / xGA</th>
+            <th colspan="6" bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">점유율</th>
+            <th colspan="6" bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">{rpt['sel_ou']} 오버</th>
+            <th colspan="6" bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">경기당 승점</th>
+        </tr>
+        <tr>
+            <td colspan="6" bgcolor="{p['row_bg1']}" style="padding: 10px 6px; font-size: 13px; font-weight: 800; color: {p['c_blue']}; text-align: center; border-bottom: 1px solid {p['bd']};">🏠 홈 ({rpt['h_n']}전)</td>
+            <td colspan="6" bgcolor="{p['row_bg1']}" style="padding: 10px 6px; font-size: 13px; font-weight: 700; color: {p['txt_main']}; text-align: center; border-bottom: 1px solid {p['bd']};">{rpt['hw']}승{rpt['hd']}무{rpt['hl']}패 ({rpt['h_win_pct']}%)</td>
+            <td colspan="6" bgcolor="{p['row_bg1']}" style="padding: 10px 6px; font-size: 13px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd']};">{rpt['h_gf']} / {rpt['h_ga']}</td>
+            <td colspan="6" bgcolor="{p['row_bg1']}" style="padding: 10px 6px; font-size: 13px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd']};">{rpt['h_xg']} / {rpt['h_xga']}</td>
+            <td colspan="6" bgcolor="{p['row_bg1']}" style="padding: 10px 6px; font-size: 13px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd']};">{rpt['h_poss']}%</td>
+            <td colspan="6" bgcolor="{p['row_bg1']}" style="padding: 10px 6px; font-size: 13px; color: {p['c_red']}; font-weight: 700; text-align: center; border-bottom: 1px solid {p['bd']};">{rpt['h_ov_pct']}%</td>
+            <td colspan="6" bgcolor="{p['row_bg1']}" style="padding: 10px 6px; font-size: 13px; font-weight: 800; color: {p['txt_main']}; text-align: center; border-bottom: 1px solid {p['bd']};">{rpt['h_ppg']}점</td>
+        </tr>
+        <tr>
+            <td colspan="6" bgcolor="{p['row_bg2']}" style="padding: 10px 6px; font-size: 13px; font-weight: 800; color: {p['c_red']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">🚗 원정 ({rpt['a_n']}전)</td>
+            <td colspan="6" bgcolor="{p['row_bg2']}" style="padding: 10px 6px; font-size: 13px; font-weight: 700; color: {p['txt_main']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">{rpt['aw']}승{rpt['ad']}무{rpt['al']}패 ({rpt['a_win_pct']}%)</td>
+            <td colspan="6" bgcolor="{p['row_bg2']}" style="padding: 10px 6px; font-size: 13px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">{rpt['a_gf']} / {rpt['a_ga']}</td>
+            <td colspan="6" bgcolor="{p['row_bg2']}" style="padding: 10px 6px; font-size: 13px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">{rpt['a_xg']} / {rpt['a_xga']}</td>
+            <td colspan="6" bgcolor="{p['row_bg2']}" style="padding: 10px 6px; font-size: 13px; color: {p['txt_body']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">{rpt['a_poss']}%</td>
+            <td colspan="6" bgcolor="{p['row_bg2']}" style="padding: 10px 6px; font-size: 13px; color: {p['c_red']}; font-weight: 700; text-align: center; border-bottom: 1px solid {p['bd_strong']};">{rpt['a_ov_pct']}%</td>
+            <td colspan="6" bgcolor="{p['row_bg2']}" style="padding: 10px 6px; font-size: 13px; font-weight: 800; color: {p['txt_main']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">{rpt['a_ppg']}점</td>
+        </tr>
+        <tr>
+            <th colspan="42" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
+                ⚔️ 공격·수비·키퍼 퀄리티 &amp; 전·후반 패턴 · 멘탈 지표
+            </th>
+        </tr>
+        <tr>
+            <td colspan="21" bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 14px 16px; border-bottom: 1px solid {p['bd']}; border-right: 1px solid {p['bd']}; font-size: 14px; color: {p['txt_body']}; line-height: 1.85; vertical-align: top; text-align: left;">
+                <b style="color: {p['txt_main']};">• xG 결정력:</b> xG {rpt['avg_xg']} vs 득점 {rpt['avg_gf']} (<b style="color: {xg_fg};">{rpt['xg_diff']:+.2f}</b>)<br>
+                <b style="color: {p['txt_main']};">• xGA 수비력:</b> xGA {rpt['avg_xga']} vs 실점 {rpt['avg_ga']} (<b style="color: {xga_fg};">{rpt['xga_diff']:+.2f}</b>)<br>
+                <b style="color: {p['txt_main']};">• 압도 지표:</b> xGD <b style="color: {p['txt_main']};">{rpt['xgd']:+.2f}</b> · 유효슈팅 마진 <b style="color: {p['txt_main']};">{rpt['sot_margin']:+.1f}회</b><br>
+                <b style="color: {p['txt_main']};">• 공격 슈팅:</b> 슈팅당 xG <b style="color: {p['txt_main']};">{rpt['xg_per_shot']}</b> · 정확도 <b style="color: {p['txt_main']};">{rpt['shot_acc_pct']}%</b> · 전환율 <b style="color: {p['txt_main']};">{rpt['sot_conv_pct']}%</b><br>
+                <b style="color: {p['txt_main']};">• 수비/키퍼:</b> 허용 xGA/슛 <b style="color: {p['txt_main']};">{rpt['xga_per_shot']}</b> · 선방률 <b style="color: {p['c_green']};">{rpt['gk_save_pct']}%</b><br>
+                <b style="color: {p['txt_main']};">• 리그 순위:</b> 득점 <b style="color: {p['txt_main']};">{rpt['rank_gf']}</b> · 최소실점 <b style="color: {p['txt_main']};">{rpt['rank_ga']}</b> · xG <b style="color: {p['txt_main']};">{rpt['rank_xg']}</b>
+            </td>
+            <td colspan="21" bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 14px 16px; border-bottom: 1px solid {p['bd']}; font-size: 14px; color: {p['txt_body']}; line-height: 1.85; vertical-align: top; text-align: left;">
+                <b style="color: {p['txt_main']};">• 전반 흐름:</b> 전반 득점률 <b style="color: {p['txt_main']};">{rpt['fh_score_pct']}%</b> · 전반 무실점 <b style="color: {p['txt_main']};">{rpt['fh_cs_pct']}%</b><br>
+                <b style="color: {p['txt_main']};">• 후반 집중력:</b> 후반 득실마진 <b style="color: {p['txt_main']};">{rpt['sh_gd_avg']:+.2f}골</b> · 후반 실점비중 <b style="color: {p['txt_main']};">{rpt['sh_ga_share']}%</b><br>
+                <b style="color: {p['txt_main']};">• 전반 리드 굳히기:</b> 승률 <b style="color: {p['c_blue']};">{rpt['ht_lead_win_pct']}%</b> ({rpt['ht_lead_str']})<br>
+                <b style="color: {p['txt_main']};">• 전반 무승부 시:</b> 승 {rpt['ht_draw_w']}% · 무 {rpt['ht_draw_d']}% · 패 {rpt['ht_draw_l']}% ({rpt['ht_draw_n']}전)<br>
+                <b style="color: {p['txt_main']};">• 전반 열세 반격:</b> 승점 획득 <b style="color: {p['c_green']};">{rpt['ht_trail_pts_pct']}%</b> ({rpt['ht_trail_str']})<br>
+                <b style="color: {p['txt_main']};">• 기세/멘탈:</b> 승 직후 <b style="color: {p['txt_main']};">{rpt['after_win_pct']}</b> · 패 직후 반등 <b style="color: {p['txt_main']};">{rpt['bounce_win_pct']}</b> (무패 {rpt['bounce_unb_pct']})<br>
+                <b style="color: {p['txt_main']};">• 시나리오 TOP3:</b> {top_htft_str}
+            </td>
+        </tr>
+        <tr>
+            <th colspan="42" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
+                🎯 베팅 DNA · 사용자 설정 핸디캡/언오버 · 상대전력 &amp; 배당 반응도
+            </th>
+        </tr>
+        <tr>
+            <td colspan="21" bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 14px 16px; border-bottom: 1px solid {p['bd']}; border-right: 1px solid {p['bd']}; font-size: 14px; color: {p['txt_body']}; line-height: 1.85; vertical-align: top; text-align: left;">
+                <b style="color: {p['txt_main']};">• 설정 {rpt['sel_ou']} 언오버:</b> 오버 <b style="color: {p['c_red']};">{rpt['sel_ov_pct']}%</b> / 언더 <b style="color: {p['c_blue']};">{rpt['sel_un_pct']}%</b><br>
+                <b style="color: {p['txt_main']};">• 기준점별 오버:</b> 1.5↑ <b style="color: {p['txt_main']};">{rpt['ov15_pct']}%</b> · 2.5↑ <b style="color: {p['txt_main']};">{rpt['ov25_pct']}%</b> · 3.5↑ <b style="color: {p['txt_main']};">{rpt['ov35_pct']}%</b><br>
+                <b style="color: {p['txt_main']};">• 양팀득점(BTTS):</b> <b style="color: {p['txt_main']};">{rpt['btts_pct']}%</b> · 최다 스코어: {top_scores_str}<br>
+                <b style="color: {p['txt_main']};">• 무승부 지수:</b> 무 {rpt['draw_pct']}% (0:0·1:1 {rpt['low_draw_cnt']}회) · 무 ROI <b style="color: {draw_roi_fg};">{rpt['draw_roi_pct']:+.1f}%</b><br>
+                {hc_lines_html}
+            </td>
+            <td colspan="21" bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 14px 16px; border-bottom: 1px solid {p['bd']}; font-size: 14px; color: {p['txt_body']}; line-height: 1.85; vertical-align: top; text-align: left;">
+                <b style="color: {p['txt_main']};">• 약팀 상대 (≤1.7):</b> 승률 <b style="color: {p['txt_main']};">{rpt['vs_weak_pct']}</b> ({rpt['vs_weak_rec']})<br>
+                <b style="color: {p['txt_main']};">• 호각세 (1.7~2.8):</b> 승률 <b style="color: {p['txt_main']};">{rpt['vs_mid_pct']}</b> ({rpt['vs_mid_rec']})<br>
+                <b style="color: {p['txt_main']};">• 강팀 상대 (&gt;2.8):</b> 승률 <b style="color: {p['txt_main']};">{rpt['vs_strong_pct']}</b> ({rpt['vs_strong_rec']})<br>
+                <b style="color: {p['txt_main']};">• 정배 심화:</b> 정배 시 -1.0 마핸 <b style="color: {p['txt_main']};">{rpt['fav_m1_pct']}</b> · 초정배(≤1.5) 함정 <b style="color: {p['c_red']};">{rpt['trap_pct']}</b><br>
+                <b style="color: {p['txt_main']};">• 배트맨 경계 vs 가치:</b> 경계 <b style="color: {p['c_blue']};">{rpt['bm_tight_pct']}</b> · 가치 <b style="color: {p['c_green']};">{rpt['bm_value_pct']}</b><br>
+                <b style="color: {p['txt_main']};">• 해외 8개사 일치도:</b> 의견일치 <b style="color: {p['txt_main']};">{rpt['ov_cons_pct']}</b> · 의견분분 <b style="color: {p['txt_main']};">{rpt['ov_div_pct']}</b>
+            </td>
+        </tr>
+        <tr>
+            <th colspan="42" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
+                ♟️ 주력 전술 · 경기 스타일 · 점유율/득점대/수비 상성
+            </th>
+        </tr>
+        <tr>
+            <td colspan="42" bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 14px 16px; border-bottom: 1px solid {p['bd_strong']}; font-size: 14px; color: {p['txt_body']}; line-height: 1.85; text-align: left;">
+                <b style="color: {p['txt_main']};">• 주력 포메이션:</b> {tac_html} &nbsp;(전술 유연성: 총 <b style="color: {p['txt_main']};">{rpt['tac_cnt']}종</b> · 주력 비중 <b style="color: {p['txt_main']};">{rpt['main_tac_pct']}%</b>)<br>
+                <b style="color: {p['txt_main']};">• 경기 스타일:</b> 평균 점유율 <b style="color: {p['txt_main']};">{rpt['avg_poss']}%</b> · 패스 <b style="color: {p['txt_main']};">{rpt['avg_pass']}%</b> · 경고 <b style="color: {p['txt_main']};">{rpt['avg_yc']}장</b>(퇴장 {rpt['tot_rc']}회) · 상대 경고 유도 <b style="color: {p['txt_main']};">{rpt['opp_avg_yc']}장</b><br>
+                <b style="color: {p['txt_main']};">• 점유율별 승률:</b> 지공형(55%↑) <b style="color: {p['txt_main']};">{rpt['pos_high_str']}</b> &nbsp;|&nbsp; 역습형(45%↓) <b style="color: {p['txt_main']};">{rpt['pos_low_str']}</b><br>
+                <b style="color: {p['txt_main']};">• 경기 양상별:</b> 화력전(3골↑) 승률 <b style="color: {p['txt_main']};">{rpt['high_g_win']}</b> &nbsp;|&nbsp; 진흙탕(2골↓) 승률 <b style="color: {p['txt_main']};">{rpt['low_g_win']}</b> &nbsp;|&nbsp; 1골차↓ 접전 <b style="color: {p['txt_main']};">{rpt['tight_g_pct']}%</b> · 4골↑ 난타전 <b style="color: {p['txt_main']};">{rpt['wild_g_pct']}%</b><br>
+                <b style="color: {p['txt_main']};">• 상대 수비 상성:</b> vs 3백 <b style="color: {p['txt_main']};">{rpt['vs_3b_str']}</b> &nbsp;|&nbsp; vs 4백 <b style="color: {p['txt_main']};">{rpt['vs_4b_str']}</b> &nbsp;|&nbsp; 최근 5경기 폼: 득점 {rpt['r5_gf']} ({rpt['r5_gf_diff']:+.2f}) · xG {rpt['r5_xg']} ({rpt['r5_xg_diff']:+.2f})
+            </td>
+        </tr>
+        <tr>
+            <th colspan="42" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
+                📅 최근 5경기 상세 매치 로그
+            </th>
+        </tr>
+        <tr>
+            <th colspan="7" bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">날짜</th>
+            <th colspan="5" bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">장소</th>
+            <th colspan="11" bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 10px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd']};">상대팀</th>
+            <th colspan="7" bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">스코어</th>
+            <th colspan="6" bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">xG / xGA</th>
+            <th colspan="6" bgcolor="{p['tbl_hdr_bg']}" style="padding: 8px 6px; font-size: 13px; color: {p['tbl_hdr_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">배트맨 승배당</th>
+        </tr>
+        {log_rows_html}
+        <tr>
+            <th colspan="42" bgcolor="#0f172a" style="background-color: #0f172a; padding: 10px 16px; font-size: 14px; color: #fbbf24; text-align: left; border-top: 1px solid {p['bd_strong']};">
+                📖 처음 보시는 분들을 위한 핵심 용어·지표 쉬운 설명서
+            </th>
+        </tr>
+        <tr>
+            <td colspan="42" bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 14px 18px; font-size: 13px; color: {p['txt_body']}; line-height: 1.85; border-top: 1px solid {p['bd']}; text-align: left;">
+                <b style="color: {p['txt_main']};">① xG(기대득점) · xGA(기대실점) · xGD(기대득실차):</b> 슈팅 위치와 찬스 난이도로 계산한 "원래 나왔어야 할 골 수치"입니다.<br>
+                <b style="color: {p['txt_main']};">② xPts(기대승점):</b> 경기 내용(xG/xGA) 기준 원래 얻었어야 할 승점입니다. 실제 승점이 훨씬 높으면 <b>거품 주의</b>, xPts가 높으면 <b>불운/반등 가능성</b>을 의미합니다.<br>
+                <b style="color: {p['txt_main']};">③ 배당 수익률(ROI):</b> 매 경기 승리(또는 무승부)에 동일 금액을 걸었을 때의 누적 수익률입니다. (+)면 <b>배당 효자 팀</b>, (-)면 <b>거품 팀</b>입니다.<br>
+                <b style="color: {p['txt_main']};">④ 6각형 레이더 &amp; xGD 웨이브:</b> <b>ATK</b>(공격)·<b>DEF</b>(수비)·<b>CTL</b>(주도)·<b>FIN</b>(결정)·<b>MNT</b>(멘탈)·<b>VAL</b>(가치) 점수이며, 우측 웨이브는 최근 10경기 경기력 파동입니다.
+            </td>
+        </tr>
+        {_disclaimer_tr(42, is_dark=is_dark)}
+    </table>
     """
     return html
-
+# ==================== PART 2-A 끝 (엔터 1번 후 PART 2-B 붙여넣기) ====================
+# ==================== PART 2-B 시작 ====================
 
 CATEGORY_RANK_OPTIONS = [
     "🏆 종합 파워 랭킹",
