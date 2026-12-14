@@ -3497,6 +3497,130 @@ def _build_matchup_preview_data(
 # ==================== PART 3-A 끝 (엔터 1번 후 PART 3-B 붙여넣기) ====================
 # ==================== PART 3-B 시작 ====================
 
+def _strip_disclaimer_tr_t8(html_str):
+    """통합 복사 시 개별 카드 하단의 중복 면책 조항 행(<tr>) 제거"""
+    return re.sub(
+        r'<tr\b[^>]*>(?:(?!<tr\b)[\s\S])*?⚖️\s*이용 안내 및 법적 면책 조항[\s\S]*?</tr>',
+        '',
+        str(html_str),
+        flags=re.IGNORECASE
+    )
+
+
+def _standalone_disclaimer_html_t8(theme_mode="dark"):
+    """통합 복사 맨 하단에 1회만 부착되는 단일 테이블 법적 면책 조항 (AI 오차 안내 포함)"""
+    is_dark = (theme_mode == "dark")
+    bg = "#0f172a" if is_dark else "#f8fafc"
+    bd = "#334155" if is_dark else "#cbd5e1"
+    title_fg = "#fbbf24" if is_dark else "#0f172a"
+    body_fg = "#94a3b8" if is_dark else "#475569"
+    return f"""
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 14px auto 0 auto; border-collapse: collapse; background-color: {bg}; border: 1px solid {bd};">
+        <tr>
+            <td bgcolor="{bg}" style="background-color: {bg}; padding: 12px 16px; text-align: left; font-size: 11.5px; color: {body_fg}; line-height: 1.75;">
+                <div style="font-weight: 800; color: {title_fg}; margin-bottom: 4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
+                • 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>
+                • 본 데이터는 AI 자동화 시스템을 통해 수집·기록되므로 일부 세부 수치에 미세한 오차가 발생할 수 있으나, 전체적인 분석 흐름과 통계 결과에는 큰 영향을 미치지 않습니다.<br>
+                • 제공되는 모든 통계 및 AI 시뮬레이션 지표는 과거 데이터와 해외 배당 흐름을 기반으로 한 순수 참고용 통계 자료입니다.<br>
+                • 스포츠 경기 특성상 돌발 변수(부상, 판정, 기후, 전술 변화 등)가 존재하므로 특정 결과의 적중을 확정하거나 보장하지 않습니다.<br>
+                • 본 자료를 바탕으로 행해진 모든 구매 및 판단에 대한 최종 책임은 이용자 본인에게 귀속되며, 채널 운영자는 일체의 민·형사상 손해배상 책임을 부담하지 않습니다.
+            </td>
+        </tr>
+    </table>
+    """
+
+
+def _generate_match_grouped_scouting_summary_html(match_pairs, season_label, theme_mode="dark", custom_title=None):
+    """[서브탭 3] 경기별(홈 vs 원정)로 묶인 팀 종합 스카우팅 요약표 (단일 테이블 + 면책조항)"""
+    is_dark = (theme_mode == "dark")
+    p = {
+        "wrap_bg": "#0b1120" if is_dark else "#ffffff",
+        "wrap_bd": "#334155" if is_dark else "#1e293b",
+        "hdr_bg": "#1e293b" if is_dark else "#e2e8f0",
+        "hdr_fg": "#38bdf8" if is_dark else "#1e293b",
+        "grp_bg": "#162032" if is_dark else "#f1f5f9",
+        "grp_fg": "#fbbf24" if is_dark else "#1e3a8a",
+        "row1": "#111827" if is_dark else "#ffffff",
+        "row2": "#172033" if is_dark else "#f8fafc",
+        "bd": "#334155" if is_dark else "#e2e8f0",
+        "txt": "#f8fafc" if is_dark else "#0f172a",
+        "body": "#cbd5e1" if is_dark else "#334155",
+        "blue": "#38bdf8" if is_dark else "#1d4ed8",
+        "green": "#34d399" if is_dark else "#047857",
+        "red": "#fb7185" if is_dark else "#e11d48",
+    }
+
+    title_txt = custom_title or f"이번 라운드 경기별 팀 종합 스카우팅 한눈에 보기 ({len(match_pairs)}경기)"
+    rows_html = ""
+    for m_idx, mp in enumerate(match_pairs, 1):
+        dt_str = f" · {mp['date']}" if mp.get("date") and mp["date"] != "-" else ""
+        rows_html += f"""
+        <tr>
+            <td colspan="7" bgcolor="{p['grp_bg']}" style="background-color: {p['grp_bg']}; padding: 7px 12px; font-size: 12px; font-weight: 800; color: {p['grp_fg']}; text-align: left; border-top: 1px solid {p['bd']}; border-bottom: 1px solid {p['bd']};">
+                ⚽ MATCH {m_idx} &nbsp;|&nbsp; [{mp['league']}{dt_str}] {mp['home']} (홈) vs {mp['away']} (원정)
+            </td>
+        </tr>
+        """
+        for side_lbl, side_fg, r in [("🏠 홈", p["blue"], mp.get("h_rpt")), ("🚗 원정", p["red"], mp.get("a_rpt"))]:
+            bg = p["row1"] if side_lbl.startswith("🏠") else p["row2"]
+            if not r:
+                t_nm = mp["home"] if side_lbl.startswith("🏠") else mp["away"]
+                rows_html += f"""
+                <tr>
+                    <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 6px; font-size: 11.5px; font-weight: 800; color: {side_fg}; text-align: center; border-bottom: 1px solid {p['bd']};">{side_lbl}</td>
+                    <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 8px; font-size: 13px; font-weight: 800; color: {p['txt']}; text-align: left; border-bottom: 1px solid {p['bd']};">{t_nm}</td>
+                    <td colspan="5" bgcolor="{bg}" style="background-color: {bg}; padding: 8px 6px; font-size: 12px; color: #94a3b8; text-align: center; border-bottom: 1px solid {p['bd']};">시즌 경기 기록 없음</td>
+                </tr>
+                """
+                continue
+
+            roi_fg = p["green"] if r["roi_pct"] >= 0 else p["red"]
+            xgd_fg = p["blue"] if r["xgd"] >= 0 else p["red"]
+            r5_str = "".join(r["recent5_list"])
+            rows_html += f"""
+            <tr>
+                <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 6px; font-size: 11.5px; font-weight: 800; color: {side_fg}; text-align: center; border-bottom: 1px solid {p['bd']};">{side_lbl}</td>
+                <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 8px; font-size: 13px; font-weight: 800; color: {p['txt']}; text-align: left; border-bottom: 1px solid {p['bd']};">{r['team']} <span style="font-size: 11px; color: #94a3b8;">({r['total_n']}전)</span></td>
+                <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 12.5px; text-align: center; border-bottom: 1px solid {p['bd']};"><span style="background-color: {r['grade_color']}; color: #0f172a; font-weight: 900; padding: 2px 7px; border-radius: 5px;">{r['grade']} ({r['radar_avg']})</span></td>
+                <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 12px; color: {p['txt']}; font-weight: 700; text-align: center; border-bottom: 1px solid {p['bd']};">{r['w']}승{r['d']}무{r['l']}패 ({r['win_pct']}%)</td>
+                <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 12px; font-weight: 700; color: {p['txt']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r5_str}</td>
+                <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 12.5px; font-weight: 800; color: {xgd_fg}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['xgd']:+.2f}</td>
+                <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 12.5px; font-weight: 800; color: {roi_fg}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['roi_pct']:+.1f}%</td>
+            </tr>
+            """
+
+    return f"""
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']};">
+        <tr>
+            <td colspan="7" bgcolor="#0f172a" style="background-color: #0f172a; padding: 16px 20px; text-align: left;">
+                <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">📋 MATCHUP TEAM SCOUTING SUMMARY ({season_label})</div>
+                <div style="font-size: 20px; font-weight: 800; color: #ffffff;">{title_txt}</div>
+            </td>
+        </tr>
+        <tr>
+            <th bgcolor="{p['hdr_bg']}" style="padding: 8px 6px; font-size: 12px; color: {p['hdr_fg']}; text-align: center;">구분</th>
+            <th bgcolor="{p['hdr_bg']}" style="padding: 8px 8px; font-size: 12px; color: {p['hdr_fg']}; text-align: left;">팀명 (경기)</th>
+            <th bgcolor="{p['hdr_bg']}" style="padding: 8px 5px; font-size: 12px; color: {p['hdr_fg']}; text-align: center;">등급 (지수)</th>
+            <th bgcolor="{p['hdr_bg']}" style="padding: 8px 5px; font-size: 12px; color: {p['hdr_fg']}; text-align: center;">전적 (승률)</th>
+            <th bgcolor="{p['hdr_bg']}" style="padding: 8px 5px; font-size: 12px; color: {p['hdr_fg']}; text-align: center;">최근 5전</th>
+            <th bgcolor="{p['hdr_bg']}" style="padding: 8px 5px; font-size: 12px; color: {p['hdr_fg']}; text-align: center;">xGD</th>
+            <th bgcolor="{p['hdr_bg']}" style="padding: 8px 5px; font-size: 12px; color: {p['hdr_fg']}; text-align: center;">승 ROI</th>
+        </tr>
+        {rows_html}
+        <tr>
+            <td colspan="7" bgcolor="#0f172a" style="background-color: #0f172a; padding: 12px 16px; text-align: left; font-size: 11.5px; color: #94a3b8; border-top: 1px solid #334155; line-height: 1.75;">
+                <div style="font-weight: 800; color: #fbbf24; margin-bottom: 4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
+                • 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>
+                • 본 데이터는 AI 자동화 시스템을 통해 수집·기록되므로 일부 세부 수치에 미세한 오차가 발생할 수 있으나, 전체적인 분석 흐름과 통계 결과에는 큰 영향을 미치지 않습니다.<br>
+                • 제공되는 모든 통계 및 AI 시뮬레이션 지표는 과거 데이터와 해외 배당 흐름을 기반으로 한 순수 참고용 통계 자료입니다.<br>
+                • 스포츠 경기 특성상 돌발 변수(부상, 판정, 기후, 전술 변화 등)가 존재하므로 특정 결과의 적중을 확정하거나 보장하지 않습니다.<br>
+                • 본 자료를 바탕으로 행해진 모든 구매 및 판단에 대한 최종 책임은 이용자 본인에게 귀속되며, 채널 운영자는 일체의 민·형사상 손해배상 책임을 부담하지 않습니다.
+            </td>
+        </tr>
+    </table>
+    """
+
+
 def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
     st.subheader("📋 팀 종합 스카우팅 · 파워 랭킹 · 라운드스캔 · 1:1 매치 프리뷰 · 리그 DNA")
 
@@ -3825,60 +3949,102 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                     rec_html = generate_naver_round_rec_infographic(df_view, theme_mode=theme_mode)
                     render_clipboard_component(rec_html, f"t8_clip_rec_{theme_mode}", height=min(760, 220 + min(10, len(df_view)) * 52))
 
-    # ==================== 서브 탭 3: 개별 팀 종합 스카우팅 리포트 (+ 라운드스캔 일괄 보기/복사) ====================
+    # ==================== 서브 탭 3: 개별 팀 종합 스카우팅 리포트 (+ 라운드스캔 경기별 묶음 & 통합 복사) ====================
     elif active_subtab == SUBTAB_OPTIONS[2]:
-        with st.expander("📡 [라운드스캔 연동] 등록된 경기 팀별 종합 스카우팅 한눈에 보기 & 일괄 복사", expanded=False):
-            st.caption("라운드스캔 시트에 등록된 모든 경기의 홈·원정 팀을 자동 추출해 한눈에 보는 요약표(일괄 복사)와 팀별 상세 리포트를 생성합니다.")
-            if st.button("🚀 라운드스캔 전체 팀 스카우팅 일괄 생성하기", type="primary", use_container_width=True, key="btn_t8_batch_scout"):
+        with st.expander("📡 [라운드스캔 연동] 등록된 경기별 팀 종합 스카우팅 한눈에 보기 & 통합 복사", expanded=False):
+            st.caption("라운드스캔 경기를 매치업(홈 vs 원정) 단위로 묶어 전체 요약표와 각 경기별 [양 팀 요약 + 홈팀 상세 + 원정팀 상세] 통합 카드를 생성합니다.")
+            if st.button("🚀 라운드스캔 경기별 팀 스카우팅 일괄 생성하기", type="primary", use_container_width=True, key="btn_t8_batch_scout"):
                 fixtures, _ = _load_round_scan_fixtures(spreadsheet_id, overseas_bookmakers)
                 if not fixtures:
                     st.warning("⚠️ '라운드스캔' 시트에 등록된 경기가 없습니다.")
-                    st.session_state.pop("t8_batch_scout_rpts", None)
+                    st.session_state.pop("t8_batch_match_scouts", None)
                 else:
-                    with st.spinner("라운드스캔 등록 팀들의 종합 스카우팅 리포트와 차트를 일괄 생성 중입니다..."):
+                    with st.spinner("라운드스캔 경기별 양 팀 종합 스카우팅 리포트와 차트를 일괄 생성 중입니다..."):
                         bm_lookup, ov_lookup = _build_odds_lookups_cached(spreadsheet_id, tuple(overseas_bookmakers))
                         logo_map = _load_drive_logo_map(LOGO_FOLDER_ID)
-                        seen_t = set()
-                        batch_rpts = []
+                        match_pairs = []
                         for fx in fixtures:
                             lg_f = fx.get("league") or sel_league
-                            for tn in (fx["home"], fx["away"]):
-                                if not tn or tn in seen_t:
-                                    continue
-                                seen_t.add(tn)
-                                rpt_i = _compute_single_team_scouting_report(
-                                    df_filtered, df_stats, tn, sel_season, lg_f,
-                                    bm_lookup, ov_lookup, logo_map, [-1.0, 1.0], 2.5,
-                                    compare_team=None, use_transparent_logo=True
-                                )
-                                if rpt_i:
-                                    c_uri, _ = _generate_charts_image(rpt_i, theme_mode=theme_mode)
-                                    rpt_i["chart_uri"] = c_uri
-                                    batch_rpts.append(rpt_i)
-                        st.session_state["t8_batch_scout_rpts"] = batch_rpts
+                            hm_n, aw_n = fx["home"], fx["away"]
+                            rpt_h = _compute_single_team_scouting_report(
+                                df_filtered, df_stats, hm_n, sel_season, lg_f,
+                                bm_lookup, ov_lookup, logo_map, [-1.0, 1.0], 2.5,
+                                compare_team=aw_n, use_transparent_logo=True
+                            )
+                            if rpt_h:
+                                c_uri_h, _ = _generate_charts_image(rpt_h, theme_mode=theme_mode)
+                                rpt_h["chart_uri"] = c_uri_h
+
+                            rpt_a = _compute_single_team_scouting_report(
+                                df_filtered, df_stats, aw_n, sel_season, lg_f,
+                                bm_lookup, ov_lookup, logo_map, [-1.0, 1.0], 2.5,
+                                compare_team=hm_n, use_transparent_logo=True
+                            )
+                            if rpt_a:
+                                c_uri_a, _ = _generate_charts_image(rpt_a, theme_mode=theme_mode)
+                                rpt_a["chart_uri"] = c_uri_a
+
+                            match_pairs.append({
+                                "league": lg_f,
+                                "date": fx.get("date") or "-",
+                                "home": hm_n,
+                                "away": aw_n,
+                                "h_rpt": rpt_h,
+                                "a_rpt": rpt_a
+                            })
+                        st.session_state["t8_batch_match_scouts"] = match_pairs
                         st.session_state["t8_batch_scout_season"] = sel_season
 
-            if "t8_batch_scout_rpts" in st.session_state:
-                b_rpts = st.session_state["t8_batch_scout_rpts"]
-                if not b_rpts:
-                    st.info("💡 라운드스캔 팀 중 현재 조건에 매칭되는 기록이 없습니다.")
+            if "t8_batch_match_scouts" in st.session_state:
+                b_matches = st.session_state["t8_batch_match_scouts"]
+                if not b_matches:
+                    st.info("💡 생성된 라운드스캔 스카우팅 데이터가 없습니다.")
                 else:
-                    df_bs = pd.DataFrame([{
-                        "리그": r["league"], "팀명": r["team"], "등급": f"{r['grade']} ({r['radar_avg']}점)",
-                        "전적": f"{r['w']}승{r['d']}무{r['l']}패 ({r['win_pct']}%)",
-                        "최근5전": "".join(r["recent5_list"]), "xGD": r["xgd"], "승ROI(%)": r["roi_pct"]
-                    } for r in b_rpts])
-                    st.dataframe(df_bs, use_container_width=True, hide_index=True)
+                    disp_rows = []
+                    for idx_m, mp in enumerate(b_matches, 1):
+                        m_lbl = f"#{idx_m} [{mp['league']}] {mp['home']} vs {mp['away']}"
+                        for side_s, r in [("🏠 홈", mp["h_rpt"]), ("🚗 원정", mp["a_rpt"])]:
+                            if r:
+                                disp_rows.append({
+                                    "매치업": m_lbl, "구분": side_s, "팀명": r["team"],
+                                    "등급": f"{r['grade']} ({r['radar_avg']}점)",
+                                    "전적": f"{r['w']}승{r['d']}무{r['l']}패 ({r['win_pct']}%)",
+                                    "최근5전": "".join(r["recent5_list"]),
+                                    "xGD": r["xgd"], "승ROI(%)": r["roi_pct"]
+                                })
+                            else:
+                                disp_rows.append({
+                                    "매치업": m_lbl, "구분": side_s,
+                                    "팀명": mp["home"] if side_s.startswith("🏠") else mp["away"],
+                                    "등급": "-", "전적": "기록 없음", "최근5전": "-", "xGD": 0.0, "승ROI(%)": 0.0
+                                })
+                    st.dataframe(pd.DataFrame(disp_rows), use_container_width=True, hide_index=True)
 
-                    st.markdown("##### 📋 [전체 일괄 복사] 라운드스캔 팀 스카우팅 통합 요약표")
-                    bs_html = _generate_batch_scouting_summary_html(b_rpts, st.session_state.get("t8_batch_scout_season", sel_season), theme_mode=theme_mode)
-                    render_clipboard_component(bs_html, f"t8_batch_scout_sum_{len(b_rpts)}_{theme_mode}", height=min(900, 240 + len(b_rpts) * 40))
+                    sn_lbl = st.session_state.get("t8_batch_scout_season", sel_season)
+                    st.markdown("##### 📋 [전체 일괄 복사] 이번 라운드 경기별 팀 스카우팅 한눈에 보기 요약표")
+                    bs_html = _generate_match_grouped_scouting_summary_html(b_matches, sn_lbl, theme_mode=theme_mode)
+                    render_clipboard_component(bs_html, f"t8_batch_scout_sum_{len(b_matches)}_{theme_mode}", height=min(980, 260 + len(b_matches) * 95))
 
-                    st.markdown("##### 🔍 팀별 상세 스카우팅 리포트 개별 확인 & 복사 (클릭 시 펼침)")
-                    for idx_r, rpt_i in enumerate(b_rpts):
-                        with st.expander(f"📋 [{rpt_i['league']}] {rpt_i['team']} — {rpt_i['grade']}등급 ({rpt_i['radar_avg']}점) · {rpt_i['streak_text']}", expanded=False):
-                            ind_html = generate_naver_scouting_infographic(rpt_i, theme_mode=theme_mode)
-                            render_clipboard_component(ind_html, f"t8_batch_scout_ind_{idx_r}_{rpt_i['team']}_{theme_mode}", height=1950)
+                    st.markdown("##### 🔍 경기별 통합 스카우팅 복사 (클릭 시 [양 팀 요약 + 홈팀 상세 + 원정팀 상세] 원클릭 복사)")
+                    for idx_m, mp in enumerate(b_matches):
+                        h_g = f"{mp['h_rpt']['grade']}({mp['h_rpt']['radar_avg']})" if mp["h_rpt"] else "-"
+                        a_g = f"{mp['a_rpt']['grade']}({mp['a_rpt']['radar_avg']})" if mp["a_rpt"] else "-"
+                        with st.expander(f"⚽ [{mp['league']}] {mp['home']} ({h_g}) vs {mp['away']} ({a_g}) — 양 팀 종합 스카우팅 통합 복사", expanded=False):
+                            pair_sum_html = _generate_match_grouped_scouting_summary_html(
+                                [mp], sn_lbl, theme_mode=theme_mode,
+                                custom_title=f"[{mp['league']}] {mp['home']} vs {mp['away']} 양 팀 핵심 스카우팅 비교"
+                            )
+                            merged_parts = [_strip_disclaimer_tr_t8(pair_sum_html)]
+                            if mp["h_rpt"]:
+                                h_ig = generate_naver_scouting_infographic(mp["h_rpt"], theme_mode=theme_mode)
+                                merged_parts.append("<br>" + _strip_disclaimer_tr_t8(h_ig))
+                            if mp["a_rpt"]:
+                                a_ig = generate_naver_scouting_infographic(mp["a_rpt"], theme_mode=theme_mode)
+                                merged_parts.append("<br>" + _strip_disclaimer_tr_t8(a_ig))
+                            merged_parts.append(_standalone_disclaimer_html_t8(theme_mode=theme_mode))
+
+                            full_match_scout_html = "\n".join(merged_parts)
+                            render_clipboard_component(full_match_scout_html, f"t8_match_scout_merged_{idx_m}_{theme_mode}", height=1400)
 
         st.markdown("---")
         c_sel1, c_sel2 = st.columns(2)
@@ -3928,14 +4094,15 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
             )
             with st.expander("📊 / 📋 [네이버 블로그/카페 전용] 팀 종합 스카우팅 리포트 인포그래픽 복사 (추천 ⭐)", expanded=True):
                 ig_html = generate_naver_scouting_infographic(rpt, theme_mode=theme_mode)
-                render_clipboard_component(ig_html, f"t8_clip_scouting_v15_{theme_mode}", height=2000)
+                clean_ig_html = _strip_disclaimer_tr_t8(ig_html) + "\n" + _standalone_disclaimer_html_t8(theme_mode=theme_mode)
+                render_clipboard_component(clean_ig_html, f"t8_clip_scouting_v16_{theme_mode}", height=2000)
 
-    # ==================== 서브 탭 4: 1:1 매치 프리뷰 & 승부 예측 (+ 부상자 반영 가상 시뮬레이션 & 라운드스캔 일괄) ====================
+    # ==================== 서브 탭 4: 1:1 매치 프리뷰 & 승부 예측 (+ 시뮬레이션 통합 원클릭 복사) ====================
     elif active_subtab == SUBTAB_OPTIONS[3]:
-        st.caption("동일배당(±0.03) · 배트맨 vs 해외 배당 괴리 · xPts 반전 진단 · 전반전(HT) 0.5 오버 · 부상자 반영 10,000회 가상 시뮬레이션까지 한 번에 생성됩니다.")
+        st.caption("동일배당(±0.03) · 배트맨 vs 해외 배당 괴리 · xPts 반전 진단 · 전반전(HT) 0.5 오버 · 부상자 반영 10,000회 가상 시뮬레이션이 한 카드로 통합 복사됩니다.")
 
-        with st.expander("📡 [라운드스캔 연동] 등록된 전체 경기 1:1 프리뷰 & 부상자 시뮬레이션 한눈에 보기 & 일괄 복사", expanded=False):
-            st.caption("라운드스캔 시트의 모든 경기를 일괄 분석해 통합 요약표(전체 복사)와 경기별 상세 프리뷰·시뮬레이션 카드를 제공합니다.")
+        with st.expander("📡 [라운드스캔 연동] 등록된 전체 경기 1:1 프리뷰 & 시뮬레이션 한눈에 보기 & 통합 복사", expanded=False):
+            st.caption("라운드스캔 시트의 모든 경기를 일괄 분석해 전체 요약표와 각 경기별 [1:1 프리뷰 + 부상자 시뮬레이션] 통합 복사를 제공합니다.")
             if st.button("🚀 라운드스캔 전체 경기 1:1 프리뷰 & 시뮬레이션 일괄 생성", type="primary", use_container_width=True, key="btn_t8_batch_prev"):
                 fixtures, _ = _load_round_scan_fixtures(spreadsheet_id, overseas_bookmakers)
                 if not fixtures:
@@ -3985,16 +4152,23 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
 
                     st.markdown("##### 📋 [전체 일괄 복사] 라운드스캔 1:1 프리뷰 & 시뮬레이션 통합 요약표")
                     bp_html = _generate_batch_preview_summary_html(b_prevs, theme_mode=theme_mode)
-                    render_clipboard_component(bp_html, f"t8_batch_prev_sum_{len(b_prevs)}_{theme_mode}", height=min(920, 240 + len(b_prevs) * 48))
+                    clean_bp_html = _strip_disclaimer_tr_t8(bp_html) + "\n" + _standalone_disclaimer_html_t8(theme_mode=theme_mode)
+                    render_clipboard_component(clean_bp_html, f"t8_batch_prev_sum_{len(b_prevs)}_{theme_mode}", height=min(920, 240 + len(b_prevs) * 48))
 
-                    st.markdown("##### 🔍 경기별 상세 프리뷰 & 시뮬레이션 개별 확인 & 복사 (클릭 시 펼침)")
+                    st.markdown("##### 🔍 경기별 통합 프리뷰 복사 (클릭 시 [1:1 매치 프리뷰 + 부상자 시뮬레이션] 한 번에 복사)")
                     for idx_p, it in enumerate(b_prevs):
                         pv_i, sim_i = it["prev"], it["sim"]
-                        with st.expander(f"⚔️ [{pv_i['league']}] {pv_i['home']} vs {pv_i['away']} — 예상 {sim_i['top5_scores'][0][0]} · 결장 {sim_i['h_inj']['count']}/{sim_i['a_inj']['count']}명", expanded=False):
+                        with st.expander(f"⚔️ [{pv_i['league']}] {pv_i['home']} vs {pv_i['away']} — 예상 {sim_i['top5_scores'][0][0]} · 결장 {sim_i['h_inj']['count']}/{sim_i['a_inj']['count']}명 (통합 복사)", expanded=False):
                             p_html = generate_naver_matchup_preview_infographic(pv_i, theme_mode=theme_mode)
-                            render_clipboard_component(p_html, f"t8_batch_prev_ind_{idx_p}_{theme_mode}", height=1850)
                             s_html = generate_naver_simulation_infographic(pv_i, sim_i, theme_mode=theme_mode)
-                            render_clipboard_component(s_html, f"t8_batch_sim_ind_{idx_p}_{theme_mode}", height=680)
+                            merged_prev_sim_html = (
+                                _strip_disclaimer_tr_t8(p_html)
+                                + "\n<br>\n"
+                                + _strip_disclaimer_tr_t8(s_html)
+                                + "\n"
+                                + _standalone_disclaimer_html_t8(theme_mode=theme_mode)
+                            )
+                            render_clipboard_component(merged_prev_sim_html, f"t8_batch_prev_sim_merged_{idx_p}_{theme_mode}", height=1450)
 
         st.markdown("---")
         if "t8_round_rec_df" in st.session_state:
@@ -4069,14 +4243,11 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
             pm4.metric("💎 가치 배당(+EV)", prev["ev_badges"][0] if prev["ev_badges"] else "균형 구간", f"배당 {prev['bm_h']:.2f}/{prev['bm_d']:.2f}/{prev['bm_a']:.2f}")
 
             if sim:
-                with st.expander("🎮 [가상 경기 시뮬레이션] 부상자 명단 반영 10,000회 몬테카를로 결과 & 복사", expanded=True):
-                    sm1, sm2, sm3, sm4 = st.columns(4)
-                    sm1.metric("🎮 시뮬 최다 스코어", sim["top5_scores"][0][0], f"{sim['top5_scores'][0][1]}% (보정 xG {sim['adj_lam_h']}:{sim['adj_lam_a']})")
-                    sm2.metric("🏠 홈승 / ⚖️ 무 / 🚗 원승", f"{sim['hw_pct']}% / {sim['dr_pct']}% / {sim['aw_pct']}%", f"홈 변화 {sim['hw_pct']-po['hw_pct']:+.1f}%p")
-                    sm3.metric(f"⚽ {prev['ou_line']} 오버 / BTTS", f"{sim['ov_pct']}% / {sim['btts_pct']}%", f"2골↑ 홈{sim['h_2g_pct']}% · 원{sim['a_2g_pct']}%")
-                    sm4.metric("🏥 반영 결장자", f"홈 {sim['h_inj']['count']}명 / 원 {sim['a_inj']['count']}명", f"공격손실 홈-{sim['h_inj'].get('atk_drop_pct',0)}% / 원-{sim['a_inj'].get('atk_drop_pct',0)}%")
-                    sim_html = generate_naver_simulation_infographic(prev, sim, theme_mode=theme_mode)
-                    render_clipboard_component(sim_html, f"t8_clip_sim_v15_{theme_mode}", height=680)
+                sm1, sm2, sm3, sm4 = st.columns(4)
+                sm1.metric("🎮 시뮬 최다 스코어", sim["top5_scores"][0][0], f"{sim['top5_scores'][0][1]}% (보정 xG {sim['adj_lam_h']}:{sim['adj_lam_a']})")
+                sm2.metric("🏠 홈승 / ⚖️ 무 / 🚗 원승", f"{sim['hw_pct']}% / {sim['dr_pct']}% / {sim['aw_pct']}%", f"홈 변화 {sim['hw_pct']-po['hw_pct']:+.1f}%p")
+                sm3.metric(f"⚽ {prev['ou_line']} 오버 / BTTS", f"{sim['ov_pct']}% / {sim['btts_pct']}%", f"2골↑ 홈{sim['h_2g_pct']}% · 원{sim['a_2g_pct']}%")
+                sm4.metric("🏥 반영 결장자", f"홈 {sim['h_inj']['count']}명 / 원 {sim['a_inj']['count']}명", f"공격손실 홈-{sim['h_inj'].get('atk_drop_pct',0)}% / 원-{sim['a_inj'].get('atk_drop_pct',0)}%")
 
             blog_titles, blog_tags = _build_blog_titles_and_tags(prev)
             with st.expander("📝 [자동 생성] 네이버 블로그 추천 제목 3안 & 해시태그 복사", expanded=True):
@@ -4087,9 +4258,20 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                 label=f"📥 [{prev['home']} vs {prev['away']}] 1:1 비교 차트 PNG 별도 저장",
                 data=p_chart_png, file_name=f"{prev['home']}_vs_{prev['away']}_preview.png", mime="image/png", use_container_width=True
             )
-            with st.expander("⚔️ / 📋 [네이버 블로그/카페 전용] 1:1 매치 프리뷰 카드 복사 (추천 ⭐)", expanded=True):
+            with st.expander("⚔️ / 📋 [네이버 블로그/카페 전용] 1:1 매치 프리뷰 + 가상 시뮬레이션 통합 카드 원클릭 복사 (추천 ⭐)", expanded=True):
                 prev_html = generate_naver_matchup_preview_infographic(prev, theme_mode=theme_mode)
-                render_clipboard_component(prev_html, f"t8_clip_prev_v15_{theme_mode}", height=1880)
+                if sim:
+                    sim_html = generate_naver_simulation_infographic(prev, sim, theme_mode=theme_mode)
+                    combined_html = (
+                        _strip_disclaimer_tr_t8(prev_html)
+                        + "\n<br>\n"
+                        + _strip_disclaimer_tr_t8(sim_html)
+                        + "\n"
+                        + _standalone_disclaimer_html_t8(theme_mode=theme_mode)
+                    )
+                else:
+                    combined_html = _strip_disclaimer_tr_t8(prev_html) + "\n" + _standalone_disclaimer_html_t8(theme_mode=theme_mode)
+                render_clipboard_component(combined_html, f"t8_clip_prev_sim_v16_{theme_mode}", height=2250)
 
     # ==================== 서브 탭 5: 리그별 DNA 대시보드 + [4번] 배당 구간별 ROI & 함정 분석 ====================
     elif active_subtab == SUBTAB_OPTIONS[4]:
