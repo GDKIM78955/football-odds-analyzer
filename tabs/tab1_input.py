@@ -1,10 +1,67 @@
 import streamlit as st
 import pandas as pd
-from database import save_match_data_to_sheets
+from database import save_match_data_to_sheets, load_sheet_data
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def get_sheet_autocomplete_options(spreadsheet_id):
+    """구글 시트(경기내용·배트맨)에서 기존 시즌·리그명·팀명 목록을 중복 제거해 추출"""
+    seasons_set, leagues_set, teams_set = set(), set(), set()
+
+    for sheet_name in ["경기내용", "배트맨"]:
+        try:
+            df = load_sheet_data(sheet_name, spreadsheet_id)
+            if df is None or df.empty:
+                continue
+            if "시즌" in df.columns:
+                seasons_set.update(v for v in df["시즌"].dropna().astype(str).str.strip() if v and v != "-")
+            for lg_c in ["리그명", "리그"]:
+                if lg_c in df.columns:
+                    leagues_set.update(v for v in df[lg_c].dropna().astype(str).str.strip() if v and v != "-")
+            for tm_c in ["홈팀", "원정팀"]:
+                if tm_c in df.columns:
+                    teams_set.update(v for v in df[tm_c].dropna().astype(str).str.strip() if v and v != "-")
+        except Exception:
+            pass
+
+    seasons = sorted(seasons_set, reverse=True)
+    if "25-26" not in seasons:
+        seasons.insert(0, "25-26")
+
+    leagues = sorted(leagues_set)
+    if "PL" not in leagues:
+        leagues.insert(0, "PL")
+
+    teams = sorted(teams_set)
+    return seasons, leagues, teams
+
+
+def autocomplete_input(container, label, options, default_val="", key=None, placeholder="선택 또는 직접 입력 후 Enter"):
+    """접힌 상태에서 검색·선택 및 신규 항목 직접 입력을 지원하는 자동완성 위젯"""
+    opts = list(options)
+    if default_val and default_val not in opts:
+        opts.insert(0, default_val)
+    idx = opts.index(default_val) if (default_val and default_val in opts) else None
+    try:
+        val = container.selectbox(
+            label,
+            options=opts,
+            index=idx,
+            placeholder=placeholder,
+            accept_new_options=True,
+            key=key
+        )
+        return str(val).strip() if val is not None else ""
+    except TypeError:
+        val = container.text_input(label, value=default_val, placeholder=placeholder, key=key)
+        return str(val).strip()
+
 
 def render_tab1(spreadsheet_id, bookmakers):
     st.subheader("📝 경기 데이터 입력 & 저장")
-    
+
+    ac_seasons, ac_leagues, ac_teams = get_sheet_autocomplete_options(spreadsheet_id)
+
     input_mode = st.radio(
         "입력 모드 선택",
         ["🚀 2단계 분할 입력 (와이즈토토 먼저 모아서 ➔ 해외 배당 순차 입력)", "⚡ 기존 일괄 입력 (한 경기씩 모든 데이터 작성)"],
@@ -17,17 +74,17 @@ def render_tab1(spreadsheet_id, bookmakers):
 
         with col_step1:
             st.subheader("1️⃣ [1단계] 와이즈토토 배트맨 경기 등록")
-            st.caption("와이즈토토를 보면서 배트맨 배당과 경기 정보를 등록해 대기열에 담아둡니다.")
+            st.caption("와이즈토토를 보면서 배트맨 배당과 경기 정보를 등록해 대기열에 담아둡니다. (시즌·리그·팀명 자동완성 지원)")
 
             with st.container(border=True):
                 c_q1, c_q2, c_q3 = st.columns(3)
-                q_season = c_q1.text_input("시즌", value="25-26", key="q_in_season")
-                q_league = c_q2.text_input("리그명", value="PL", key="q_in_league")
+                q_season = autocomplete_input(c_q1, "시즌", ac_seasons, default_val="25-26", key="q_in_season", placeholder="예: 25-26")
+                q_league = autocomplete_input(c_q2, "리그명", ac_leagues, default_val="PL", key="q_in_league", placeholder="예: PL")
                 q_date = c_q3.text_input("경기 날짜", value="25.08.16", key="q_in_date")
 
                 c_qt1, c_qt2 = st.columns(2)
-                q_home = c_qt1.text_input("홈팀", value="", placeholder="예: 리버풀", key="q_in_home")
-                q_away = c_qt2.text_input("원정팀", value="", placeholder="예: 본머스", key="q_in_away")
+                q_home = autocomplete_input(c_qt1, "홈팀", ac_teams, default_val="", key="q_in_home", placeholder="팀명 검색 또는 신규 입력 후 Enter")
+                q_away = autocomplete_input(c_qt2, "원정팀", ac_teams, default_val="", key="q_in_away", placeholder="팀명 검색 또는 신규 입력 후 Enter")
 
                 st.markdown("**🏢 [1] 배트맨 최종 배당 입력**")
                 qb_h, qb_d, qb_a = st.columns(3)
@@ -76,15 +133,15 @@ def render_tab1(spreadsheet_id, bookmakers):
                     sel_q_idx = int(sel_q_str.split(":")[0].replace("#", "").strip()) - 1
                     target_q_item = st.session_state.match_queue[sel_q_idx]
 
-                    e_qh = st.text_input("홈팀명 수정", value=target_q_item["home"], key="edit_qh")
-                    e_qa = st.text_input("원정팀명 수정", value=target_q_item["away"], key="edit_qa")
-                    e_ql = st.text_input("리그명 수정", value=target_q_item["league"], key="edit_ql")
-                    e_qd = st.text_input("날짜 수정", value=target_q_item["date"], key="edit_qd")
-                    
+                    e_qh = autocomplete_input(st, "홈팀명 수정", ac_teams, default_val=target_q_item["home"], key=f"edit_qh_{sel_q_idx}")
+                    e_qa = autocomplete_input(st, "원정팀명 수정", ac_teams, default_val=target_q_item["away"], key=f"edit_qa_{sel_q_idx}")
+                    e_ql = autocomplete_input(st, "리그명 수정", ac_leagues, default_val=target_q_item["league"], key=f"edit_ql_{sel_q_idx}")
+                    e_qd = st.text_input("날짜 수정", value=target_q_item["date"], key=f"edit_qd_{sel_q_idx}")
+
                     eb1, eb2, eb3 = st.columns(3)
-                    e_bh = eb1.number_input("배트맨 홈", value=float(target_q_item["batman_odds"][0]), step=0.01, key="edit_qbh")
-                    e_bd = eb2.number_input("배트맨 무", value=float(target_q_item["batman_odds"][1]), step=0.01, key="edit_qbd")
-                    e_ba = eb3.number_input("배트맨 원정", value=float(target_q_item["batman_odds"][2]), step=0.01, key="edit_qba")
+                    e_bh = eb1.number_input("배트맨 홈", value=float(target_q_item["batman_odds"][0]), step=0.01, key=f"edit_qbh_{sel_q_idx}")
+                    e_bd = eb2.number_input("배트맨 무", value=float(target_q_item["batman_odds"][1]), step=0.01, key=f"edit_qbd_{sel_q_idx}")
+                    e_ba = eb3.number_input("배트맨 원정", value=float(target_q_item["batman_odds"][2]), step=0.01, key=f"edit_qba_{sel_q_idx}")
 
                     if st.button("🔄 선택한 대기 경기 내용 갱신", type="primary", use_container_width=True):
                         st.session_state.match_queue[sel_q_idx]["home"] = e_qh.strip()
@@ -118,7 +175,7 @@ def render_tab1(spreadsheet_id, bookmakers):
                 if not cur_match:
                     st.session_state.current_queue_idx = 0
                     st.rerun()
-                
+
                 next_match = st.session_state.match_queue[cur_idx + 1] if cur_idx + 1 < queue_len else None
 
                 st.markdown(f"""
@@ -160,7 +217,7 @@ def render_tab1(spreadsheet_id, bookmakers):
                     q_home_2h = c_g2.number_input("홈 후반 득점", min_value=0, value=0, key=f"q_{cur_idx}_home_2h")
                     q_away_1h = c_g3.number_input("원정 전반 득점", min_value=0, value=0, key=f"q_{cur_idx}_away_1h")
                     q_away_2h = c_g4.number_input("원정 후반 득점", min_value=0, value=0, key=f"q_{cur_idx}_away_2h")
-                    
+
                     c_tac1, c_tac2 = st.columns(2)
                     q_home_tac = c_tac1.text_input("홈팀 전술(포메이션)", value="4-2-3-1", key=f"q_{cur_idx}_home_tac")
                     q_away_tac = c_tac2.text_input("원정팀 전술(포메이션)", value="4-3-3", key=f"q_{cur_idx}_away_tac")
@@ -215,17 +272,17 @@ def render_tab1(spreadsheet_id, bookmakers):
     else:
         st.subheader("1️⃣ 경기 기본 정보 & 팀명")
         c_m1, c_m2, c_m3 = st.columns(3)
-        season = c_m1.text_input("시즌", value="25-26", key="in_season")
-        league = c_m2.text_input("리그명", value="PL", key="in_league")
+        season = autocomplete_input(c_m1, "시즌", ac_seasons, default_val="25-26", key="in_season", placeholder="예: 25-26")
+        league = autocomplete_input(c_m2, "리그명", ac_leagues, default_val="PL", key="in_league", placeholder="예: PL")
         match_date = c_m3.text_input("경기 날짜", value="25.08.16", key="in_match_date")
-        
+
         c_t1, c_t2 = st.columns(2)
-        home_team = c_t1.text_input("홈팀", value="", placeholder="예: 리버풀", key="in_home_team")
-        away_team = c_t2.text_input("원정팀", value="", placeholder="예: 본머스", key="in_away_team")
+        home_team = autocomplete_input(c_t1, "홈팀", ac_teams, default_val="", key="in_home_team", placeholder="팀명 검색 또는 신규 입력 후 Enter")
+        away_team = autocomplete_input(c_t2, "원정팀", ac_teams, default_val="", key="in_away_team", placeholder="팀명 검색 또는 신규 입력 후 Enter")
 
         st.markdown("---")
         st.subheader("2️⃣ 9대 북메이커 최종 배당 입력 (미제공 시 0으로 설정)")
-        
+
         odds_inputs_t1 = {}
         for i in range(0, len(bookmakers), 3):
             cols = st.columns(3)
@@ -244,14 +301,14 @@ def render_tab1(spreadsheet_id, bookmakers):
 
         st.markdown("---")
         st.subheader("3️⃣ 인게임 세부 경기내용 스탯 입력 (10번 '경기내용' 탭용)")
-        
+
         with st.expander("⚽ 전/후반 득점 및 포메이션(전술)", expanded=True):
             c_g1, c_g2, c_g3, c_g4 = st.columns(4)
             home_1h = c_g1.number_input("홈 전반 득점", min_value=0, value=0, key="in_home_1h")
             home_2h = c_g2.number_input("홈 후반 득점", min_value=0, value=0, key="in_home_2h")
             away_1h = c_g3.number_input("원정 전반 득점", min_value=0, value=0, key="in_away_1h")
             away_2h = c_g4.number_input("원정 후반 득점", min_value=0, value=0, key="in_away_2h")
-            
+
             c_tac1, c_tac2 = st.columns(2)
             home_tac = c_tac1.text_input("홈팀 전술(포메이션)", value="4-2-3-1", key="in_home_tac")
             away_tac = c_tac2.text_input("원정팀 전술(포메이션)", value="4-3-3", key="in_away_tac")
