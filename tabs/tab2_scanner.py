@@ -1,3 +1,4 @@
+# ==================== PART 1 시작 ====================
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -16,6 +17,70 @@ HC_OPTIONS = [
     0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0
 ]
 OU_OPTIONS = [1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5]
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def get_scan_autocomplete_options(spreadsheet_id):
+    """구글 시트(경기내용·배트맨·라운드스캔)에서 기존 시즌·리그명·팀명 목록을 중복 제거해 추출"""
+    seasons_set, leagues_set, teams_set = set(), set(), set()
+
+    for sheet_name in ["경기내용", "배트맨", "라운드스캔"]:
+        try:
+            df = load_sheet_data(sheet_name, spreadsheet_id)
+            if df is None or df.empty:
+                continue
+            if "시즌" in df.columns:
+                seasons_set.update(v for v in df["시즌"].dropna().astype(str).str.strip() if v and v != "-")
+            for lg_c in ["리그명", "리그"]:
+                if lg_c in df.columns:
+                    leagues_set.update(v for v in df[lg_c].dropna().astype(str).str.strip() if v and v != "-")
+            for tm_c in ["홈팀", "원정팀"]:
+                if tm_c in df.columns:
+                    teams_set.update(v for v in df[tm_c].dropna().astype(str).str.strip() if v and v != "-")
+        except Exception:
+            pass
+
+    seasons = sorted(seasons_set, reverse=True)
+    if "25-26" not in seasons:
+        seasons.insert(0, "25-26")
+
+    leagues = sorted(leagues_set)
+    if "PL" not in leagues:
+        leagues.insert(0, "PL")
+
+    teams = sorted(teams_set)
+    return seasons, leagues, teams
+
+
+def scan_autocomplete_input(container, label, options, default_val="", key=None, placeholder="선택 또는 직접 입력 후 Enter"):
+    """접힌 상태에서 검색·선택 및 신규 항목 직접 입력을 지원하는 자동완성 위젯"""
+    opts = list(options)
+    cur_state = st.session_state.get(key) if key else None
+    if cur_state and cur_state not in opts:
+        opts.insert(0, cur_state)
+    if default_val and default_val not in opts:
+        opts.insert(0, default_val)
+
+    if key and key in st.session_state and st.session_state[key] == "":
+        st.session_state[key] = None
+
+    idx = opts.index(default_val) if (default_val and default_val in opts) else None
+    try:
+        kwargs = {
+            "options": opts,
+            "placeholder": placeholder,
+            "accept_new_options": True,
+            "key": key
+        }
+        if not (key and key in st.session_state):
+            kwargs["index"] = idx
+        val = container.selectbox(label, **kwargs)
+        return str(val).strip() if val is not None else ""
+    except TypeError:
+        if key and key in st.session_state and st.session_state[key] is None:
+            st.session_state[key] = ""
+        val = container.text_input(label, value=default_val, placeholder=placeholder, key=key)
+        return str(val).strip()
 
 
 def format_hc_label(x):
@@ -143,7 +208,9 @@ def get_preprocessed_bm_db_v3(bm_name, spreadsheet_id):
 
 def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
     st.subheader("📡 라운드 경기 배당 자동 스캐너 & 추천픽 레이더")
-    st.caption("와이즈토토로 배트맨 경기(배당 + 핸디캡/언오버 기준점)를 연속으로 담아두고 해외 배당을 차례대로 채워 '라운드스캔' 시트에 저장 및 분석합니다.")
+    st.caption("와이즈토토로 배트맨 경기(배당 + 핸디캡/언오버 기준점)를 연속으로 담아두고 해외 배당을 차례대로 채워 '라운드스캔' 시트에 저장 및 분석합니다. (시즌·리그·팀명 자동완성 지원)")
+
+    ac_seasons, ac_leagues, ac_teams = get_scan_autocomplete_options(spreadsheet_id)
 
     scanner_sheet_name = "라운드스캔"
     stats_sheet_name = "경기내용"
@@ -173,13 +240,13 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
 
             with st.container(border=True):
                 c_sq1, c_sq2, c_sq3 = st.columns(3)
-                sq_season = c_sq1.text_input("시즌", value="25-26", key="sq_in_season")
-                sq_league = c_sq2.text_input("리그명", value="PL", key="sq_in_league")
+                sq_season = scan_autocomplete_input(c_sq1, "시즌", ac_seasons, default_val="25-26", key="sq_in_season", placeholder="예: 25-26")
+                sq_league = scan_autocomplete_input(c_sq2, "리그명", ac_leagues, default_val="PL", key="sq_in_league", placeholder="예: PL")
                 sq_date = c_sq3.text_input("경기 날짜", value="25.08.30", key="sq_in_date")
 
                 c_sqt1, c_sqt2 = st.columns(2)
-                sq_home = c_sqt1.text_input("홈팀명", placeholder="예: 아스날", key="sq_in_home")
-                sq_away = c_sqt2.text_input("원정팀명", placeholder="예: 브라이튼", key="sq_in_away")
+                sq_home = scan_autocomplete_input(c_sqt1, "홈팀명", ac_teams, default_val="", key="sq_in_home", placeholder="팀명 검색 또는 신규 입력 후 Enter")
+                sq_away = scan_autocomplete_input(c_sqt2, "원정팀명", ac_teams, default_val="", key="sq_in_away", placeholder="팀명 검색 또는 신규 입력 후 Enter")
 
                 st.markdown("**🏢 배트맨 최종 배당**")
                 sqb_h, sqb_d, sqb_a = st.columns(3)
@@ -239,15 +306,15 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                     sel_sq_idx = int(sel_sq_str.split(":")[0].replace("#", "").strip()) - 1
                     target_sq_item = st.session_state.scan_queue[sel_sq_idx]
 
-                    e_sqh = st.text_input("홈팀명 수정", value=target_sq_item["home"], key="edit_sqh")
-                    e_sqa = st.text_input("원정팀명 수정", value=target_sq_item["away"], key="edit_sqa")
-                    e_sql = st.text_input("리그명 수정", value=target_sq_item["league"], key="edit_sql")
-                    e_sqd = st.text_input("날짜 수정", value=target_sq_item["date"], key="edit_sqd")
-                    
+                    e_sqh = scan_autocomplete_input(st, "홈팀명 수정", ac_teams, default_val=target_sq_item["home"], key=f"edit_sqh_{sel_sq_idx}")
+                    e_sqa = scan_autocomplete_input(st, "원정팀명 수정", ac_teams, default_val=target_sq_item["away"], key=f"edit_sqa_{sel_sq_idx}")
+                    e_sql = scan_autocomplete_input(st, "리그명 수정", ac_leagues, default_val=target_sq_item["league"], key=f"edit_sql_{sel_sq_idx}")
+                    e_sqd = st.text_input("날짜 수정", value=target_sq_item["date"], key=f"edit_sqd_{sel_sq_idx}")
+
                     seb1, seb2, seb3 = st.columns(3)
-                    e_sbh = seb1.number_input("배트맨 홈", value=float(target_sq_item["batman_odds"][0]), step=0.01, key="edit_sbh")
-                    e_sbd = seb2.number_input("배트맨 무", value=float(target_sq_item["batman_odds"][1]), step=0.01, key="edit_sbd")
-                    e_sba = seb3.number_input("배트맨 원정", value=float(target_sq_item["batman_odds"][2]), step=0.01, key="edit_sba")
+                    e_sbh = seb1.number_input("배트맨 홈", value=float(target_sq_item["batman_odds"][0]), step=0.01, key=f"edit_sbh_{sel_sq_idx}")
+                    e_sbd = seb2.number_input("배트맨 무", value=float(target_sq_item["batman_odds"][1]), step=0.01, key=f"edit_sbd_{sel_sq_idx}")
+                    e_sba = seb3.number_input("배트맨 원정", value=float(target_sq_item["batman_odds"][2]), step=0.01, key=f"edit_sba_{sel_sq_idx}")
 
                     ec_ln1, ec_ln2 = st.columns([2, 1])
                     cur_hc_def = [x for x in target_sq_item.get("hc_lines", [-1.0]) if x in HC_OPTIONS] or [-1.0]
@@ -354,12 +421,12 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                                         if r_home == cur_s_match["home"] and r_away == cur_s_match["away"]:
                                             target_row_idx = r_i
                                             break
-                            
+
                             if target_row_idx:
                                 ws_scan.update(f"A{target_row_idx}:AH{target_row_idx}", [new_scan_row], value_input_option="USER_ENTERED")
                             else:
                                 ws_scan.append_row(new_scan_row, value_input_option="USER_ENTERED", table_range="A1")
-                            
+
                             st.session_state.current_scan_queue_idx += 1
                             st.cache_data.clear()
                             st.success(f"🎉 [{cur_s_match['home']} vs {cur_s_match['away']}] 저장 완료!")
@@ -368,7 +435,8 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                             st.rerun()
                         except Exception as e:
                             st.error(f"저장 실패: {e}")
-
+# ==================== PART 1 끝 (엔터 1번 후 PART 2 붙여넣기) ====================
+# ==================== PART 2 시작 ====================
     else:
         def on_scan_match_change():
             sel = st.session_state.sel_scan_loader
@@ -376,8 +444,8 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                 st.session_state.ds_season = "25-26"
                 st.session_state.ds_league = "PL"
                 st.session_state.ds_date = "25.08.30"
-                st.session_state.ds_home = ""
-                st.session_state.ds_away = ""
+                st.session_state.ds_home = None
+                st.session_state.ds_away = None
                 st.session_state.ds_bh = 0.0
                 st.session_state.ds_bd = 0.0
                 st.session_state.ds_ba = 0.0
@@ -392,11 +460,11 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                     for _, r in df_scan_raw.iterrows():
                         lbl = f"{r.get('홈팀', '')} vs {r.get('원정팀', '')} ({r.get('리그명', '')})"
                         if lbl == sel:
-                            st.session_state.ds_season = str(r.get("시즌", "25-26"))
-                            st.session_state.ds_league = str(r.get("리그명", "PL"))
+                            st.session_state.ds_season = str(r.get("시즌", "25-26")).strip() or "25-26"
+                            st.session_state.ds_league = str(r.get("리그명", "PL")).strip() or "PL"
                             st.session_state.ds_date = str(r.get("경기날짜", "25.08.30"))
-                            st.session_state.ds_home = str(r.get("홈팀", ""))
-                            st.session_state.ds_away = str(r.get("원정팀", ""))
+                            st.session_state.ds_home = str(r.get("홈팀", "")).strip() or None
+                            st.session_state.ds_away = str(r.get("원정팀", "")).strip() or None
                             st.session_state.ds_bh = safe_flt(r.get("배트맨_홈"), 0.0)
                             st.session_state.ds_bd = safe_flt(r.get("배트맨_무"), 0.0)
                             st.session_state.ds_ba = safe_flt(r.get("배트맨_원"), 0.0)
@@ -418,21 +486,21 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                 st.markdown("##### 🔍 [기존 등록 경기 배당 & 기준점 불러와서 수정하기]")
                 match_labels = ["➕ [새로운 경기 직접 입력]"] + [f"{r.get('홈팀', '')} vs {r.get('원정팀', '')} ({r.get('리그명', '')})" for _, r in df_scan_raw.iterrows()]
                 st.selectbox(
-                    "불러올 경기 선택 (선택 시 아래 배당과 핸디캡/언오버 기준점이 즉시 자동 반영)", 
-                    match_labels, 
-                    index=0, 
+                    "불러올 경기 선택 (선택 시 아래 배당과 핸디캡/언오버 기준점이 즉시 자동 반영)",
+                    match_labels,
+                    index=0,
                     key="sel_scan_loader",
                     on_change=on_scan_match_change
                 )
 
             c_ds1, c_ds2, c_ds3 = st.columns(3)
-            ds_season = c_ds1.text_input("시즌", value="25-26", key="ds_season")
-            ds_league = c_ds2.text_input("리그명", value="PL", key="ds_league")
+            ds_season = scan_autocomplete_input(c_ds1, "시즌", ac_seasons, default_val="25-26", key="ds_season", placeholder="예: 25-26")
+            ds_league = scan_autocomplete_input(c_ds2, "리그명", ac_leagues, default_val="PL", key="ds_league", placeholder="예: PL")
             ds_date = c_ds3.text_input("경기 날짜", value="25.08.30", key="ds_date")
 
             c_dt1, c_dt2 = st.columns(2)
-            ds_home = c_dt1.text_input("홈팀명", value="", placeholder="예: 아스날", key="ds_home")
-            ds_away = c_dt2.text_input("원정팀명", value="", placeholder="예: 브라이튼", key="ds_away")
+            ds_home = scan_autocomplete_input(c_dt1, "홈팀명", ac_teams, default_val="", key="ds_home", placeholder="팀명 검색 또는 신규 입력 후 Enter")
+            ds_away = scan_autocomplete_input(c_dt2, "원정팀명", ac_teams, default_val="", key="ds_away", placeholder="팀명 검색 또는 신규 입력 후 Enter")
 
             st.markdown("**🏢 배트맨 최종 배당 (필수)**")
             c_db1, c_db2, c_db3 = st.columns(3)
@@ -503,7 +571,7 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                                             if r_home == ds_home.strip() and r_away == ds_away.strip():
                                                 target_row_idx = r_i
                                                 break
-                                
+
                                 if target_row_idx:
                                     ws_scan.update(f"A{target_row_idx}:AH{target_row_idx}", [new_scan_row], value_input_option="USER_ENTERED")
                                     import time
@@ -516,13 +584,13 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                                     time.sleep(0.3)
                                     st.cache_data.clear()
                                     st.success(f"🎉 [{ds_home} vs {ds_away}] 경기가 `라운드스캔` 시트에 신규 저장되었습니다!")
-                                
+
                                 st.rerun()
                             except Exception as e:
                                 st.error(f"저장 실패: {e}")
                     else:
                         st.warning("홈팀명과 원정팀명을 입력해 주세요.")
-            
+
             with col_del_btn:
                 if st.button("🗑️ [라운드스캔] 최근 등록 1경기 삭제", type="secondary", use_container_width=True, key="btn_del_single_scan"):
                     from database import get_gspread_client
@@ -552,7 +620,7 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
         st.warning(f"⚠️ `{scanner_sheet_name}` 시트에 스캔할 경기 데이터가 없습니다. 위의 [2단계 분할 입력] 또는 [1경기 직접 등록]을 통해 경기를 등록해 주세요.")
     else:
         ALL_CRITERIA_OPTIONS = ["배트맨"] + overseas_bookmakers + ["🌟 해외 8개사 종합평균"]
-        
+
         cached_dbs = {}
         for bm in bookmakers:
             cached_dbs[bm] = get_preprocessed_bm_db_v3(bm, spreadsheet_id)
@@ -602,7 +670,7 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
 
         matching_counts_summary = {crit: 0 for crit in ALL_CRITERIA_OPTIONS}
         detailed_match_records = {crit: [] for crit in ALL_CRITERIA_OPTIONS}
-        
+
         for _, r in df_scan_raw.iterrows():
             r_home = str(r.get("홈팀", "")).strip()
             r_away = str(r.get("원정팀", "")).strip()
@@ -650,7 +718,7 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                                 detailed_match_records["🌟 해외 8개사 종합평균"].append(d)
 
         st.markdown("#### 📊 이번 라운드 경기들의 업체별 과거 동일배당 매칭 데이터 현황")
-        
+
         badges = []
         for crit in ALL_CRITERIA_OPTIONS:
             cnt_val = matching_counts_summary[crit]
@@ -658,19 +726,19 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                 color_bg, color_border, label_color, cnt_color = "#eff6ff", "#3b82f6", "#1e3a8a", "#2563eb"
             else:
                 color_bg, color_border, label_color, cnt_color = "#f1f5f9", "#cbd5e1", "#334155", "#64748b"
-                
+
             badges.append(
                 f"<div style='background-color: {color_bg}; border: 1px solid {color_border}; border-radius: 6px; padding: 6px 12px; font-size: 13px; color: {label_color}; white-space: nowrap; display: inline-block;'>"
                 f"<b style='color: {label_color};'>{crit}</b>: <span style='color: {cnt_color}; font-weight: bold;'>{cnt_val}건</span></div>"
             )
-        
+
         badge_html = "<div style='display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;'>" + "".join(badges) + "</div>"
         st.markdown(badge_html, unsafe_allow_html=True)
 
         with st.expander("🔍 [업체별 동일배당 매칭 상세 내역 검증기] (어떤 과거 경기가 카운팅되었는지 확인하기)", expanded=False):
             sel_inspect_bm = st.selectbox("상세 내역을 조회할 업체 선택", ALL_CRITERIA_OPTIONS, key="sel_inspect_bm_box")
             bm_records = detailed_match_records.get(sel_inspect_bm, [])
-            
+
             if bm_records:
                 st.success(f"📌 **[{sel_inspect_bm}]** 기준 총 **{len(bm_records)}건**의 과거 매칭 경기 내역입니다.")
                 st.dataframe(pd.DataFrame(bm_records), use_container_width=True, hide_index=True)
@@ -690,14 +758,14 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
 
         def run_round_scan(criteria_name):
             scanned_list = []
-            
+
             for idx, r in df_scan_raw.iterrows():
                 season = str(r.get("시즌", "25-26"))
                 league = str(r.get("리그명", "PL"))
                 m_date = str(r.get("경기날짜", "-"))
                 home = str(r.get("홈팀", "")).strip()
                 away = str(r.get("원정팀", "")).strip()
-                
+
                 if not home or not away:
                     continue
 
@@ -710,7 +778,7 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
 
                 all_bms_odds = {"배트맨": (bh, bd, ba)}
                 valid_oh, valid_od, valid_oa = [], [], []
-                
+
                 for obm in overseas_bookmakers:
                     oh = safe_flt(r.get(f"{obm}_홈"), 0.0)
                     od = safe_flt(r.get(f"{obm}_무"), 0.0)
@@ -872,7 +940,7 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                 for i, item in enumerate(display_list):
                     with st.container(border=True):
                         c_head1, c_head2, c_head3 = st.columns([2, 3, 2])
-                        
+
                         with c_head1:
                             tag_badges = " ".join([f"`{t}`" for t in item["tags"]])
                             st.markdown(f"### #{i+1} {item['home']} vs {item['away']}")
@@ -884,7 +952,7 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                             oh, od, oa = item["overseas_avg"]
                             ch, cd, ca = item["crit_odds"]
                             diff_str = f"+{item['diff_h']}" if item['diff_h'] > 0 else f"{item['diff_h']}"
-                            
+
                             st.markdown(f"**🏢 배트맨 배당:** `{bh}` / `{bd}` / `{ba}` &nbsp;|&nbsp; **해외 평균:** `{oh}` / `{od}` / `{oa}` (편차: `{diff_str}`)")
                             st.markdown(f"🎯 **[{selected_radar_criteria} 동일배당 ({ch}/{cd}/{ca}) 승률 (과거 {item['match_cnt']}건)]**")
                             st.markdown(f"👉 홈승 **{item['win_prob']}%** / 무승부 **{item['draw_prob']}%** / 원정 **{item['lose_prob']}%**")
@@ -928,7 +996,7 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
             if search_team.strip():
                 t_term = search_team.strip().lower()
                 filtered_matches = [m for m in filtered_matches if (t_term in m["home"].lower() or t_term in m["away"].lower())]
-            
+
             if sort_option == "배트맨 홈배당 낮은순":
                 filtered_matches = sorted(filtered_matches, key=lambda x: x["batman_odds"][0])
             elif sort_option == "배트맨 홈배당 높은순":
@@ -949,7 +1017,7 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                         "언오버기준": m["ou_line"],
                         "주요 레이더": ", ".join(m["tags"])
                     })
-                
+
                 st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, height=min(240, 36 * (len(summary_rows) + 1)), hide_index=True)
                 st.markdown("#### 👉 상세 분석할 경기 선택")
 
@@ -997,3 +1065,4 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                         st.session_state.inj_filter_team = target_item["home"]
                         st.success(f"🎯 [{target_item['home']} vs {target_item['away']}] 경기가 분석 탭으로 전송되었습니다! (상단 탭 3, 5, 6 확인)")
                         st.rerun()
+# ==================== PART 2 끝 ====================
