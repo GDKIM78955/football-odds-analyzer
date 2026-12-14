@@ -17,7 +17,7 @@ def _strip_disclaimer_tr(html_str):
 
 
 def _standalone_disclaimer_html():
-    """통합 복사 맨 하단에 1회만 부착되는 단일 테이블 법적 면책 조항"""
+    """통합 복사 맨 하단에 1회만 부착되는 단일 테이블 법적 면책 조항 (AI 오차 안내 포함)"""
     return """
     <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 14px auto 0 auto; border-collapse: collapse; background-color: #f8fafc; border: 1px solid #cbd5e1;">
         <tr>
@@ -203,8 +203,9 @@ def _compute_h2h_pair_bundle(df_stats_h2h, home_team, away_team):
     }
 
 
-def _generate_batch_h2h_html(batch_rows):
-    """라운드스캔 전체 경기 H2H 통합 요약표 (네이버 블로그/카페용 단일 테이블 + 면책조항)"""
+def _generate_batch_h2h_html(batch_rows, custom_title=None):
+    """라운드스캔 전체 경기(또는 단일 경기) H2H 요약표 (단일 테이블 + 면책조항)"""
+    title_txt = custom_title or f"이번 라운드 등록 경기 역대 맞대결(H2H) 총정리 ({len(batch_rows)}경기)"
     rows_html = ""
     for i, r in enumerate(batch_rows, 1):
         bg = "#ffffff" if i % 2 == 1 else "#f8fafc"
@@ -224,8 +225,8 @@ def _generate_batch_h2h_html(batch_rows):
     <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; background-color: #ffffff; border: 2px solid #1e293b;">
         <tr>
             <td colspan="7" bgcolor="#0f172a" style="background-color: #0f172a; padding: 16px 20px; text-align: left;">
-                <div style="font-size: 11.5px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">⚔️ ROUND SCAN HEAD-TO-HEAD SUMMARY</div>
-                <div style="font-size: 20px; font-weight: 800; color: #ffffff;">이번 라운드 등록 경기 역대 맞대결(H2H) 총정리 ({len(batch_rows)}경기)</div>
+                <div style="font-size: 11.5px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">⚔️ HEAD-TO-HEAD SUMMARY</div>
+                <div style="font-size: 20px; font-weight: 800; color: #ffffff;">{title_txt}</div>
             </td>
         </tr>
         <tr>
@@ -260,10 +261,10 @@ def render_tab5(spreadsheet_id):
     df_stats_h2h = load_sheet_data(stats_sheet_name, spreadsheet_id)
 
     # =========================================================
-    # 📡 라운드스캔 저장 경기 역대 맞대결(H2H) 일괄 보기 & 복사 (기본 접힘)
+    # 📡 라운드스캔 경기별 역대 맞대결(H2H) 한눈에 보기 & 경기별 통합 복사 (기본 접힘)
     # =========================================================
-    with st.expander("📡 [라운드스캔 연동] 등록된 경기 역대 맞대결(H2H) 한눈에 보기 & 일괄 복사", expanded=False):
-        st.caption("라운드스캔 시트에 저장된 모든 경기의 역대 맞대결(H2H)을 한 번에 계산해 통합 요약표(전체 복사)와 경기별 상세 카드를 제공합니다.")
+    with st.expander("📡 [라운드스캔 연동] 등록된 경기별 역대 맞대결(H2H) 한눈에 보기 & 통합 복사", expanded=False):
+        st.caption("라운드스캔 전체 경기 H2H 요약표와 함께, 각 경기별 접이식에서 [핵심 요약 + 상세 H2H 인포그래픽]을 한 번에 복사할 수 있습니다.")
         if st.button("🚀 라운드스캔 전체 경기 H2H 일괄 불러오기", type="primary", use_container_width=True, key="btn_t5_batch_h2h"):
             df_rs = load_sheet_data("라운드스캔", spreadsheet_id)
             if df_rs is None or df_rs.empty or "홈팀" not in df_rs.columns:
@@ -308,39 +309,31 @@ def render_tab5(spreadsheet_id):
                 df_b_disp = pd.DataFrame(flat_rows)[["리그", "매치업", "전체전적", "동일홈/원정", "평균득점", "2.5오버율", "평균xG"]]
                 st.dataframe(df_b_disp, use_container_width=True, hide_index=True)
 
-                valid_items = [x for x in batch_list if not x.get("empty")]
-
-                st.markdown("##### 📋 [전체 일괄 복사] 라운드스캔 역대 맞대결(H2H) 통합 복사")
-                merge_all_t5 = st.checkbox(
-                    "📑 요약표 아래에 경기별 상세 인포그래픽까지 통째로 합쳐서 한 번에 복사하기 (면책조항 1회 자동 정리)",
-                    value=False,
-                    key="chk_t5_merge_all"
-                )
+                st.markdown("##### 📋 [전체 일괄 복사] 이번 라운드 역대 맞대결(H2H) 요약표")
                 batch_html = _generate_batch_h2h_html(flat_rows)
+                render_clipboard_component(batch_html, f"t5_batch_clip_{len(flat_rows)}", height=min(900, 260 + len(flat_rows) * 42))
 
-                if merge_all_t5 and valid_items:
-                    parts = [_strip_disclaimer_tr(batch_html)]
-                    for b in valid_items:
-                        ind_h = generate_naver_match_infographic(
-                            b["home"], b["away"], b["gauge_stats"], b["df_goals"],
-                            h2h_all_str=b["h2h_all_text"], h2h_exact_str=b["h2h_exact_text"]
-                        )
-                        parts.append("<br>" + _strip_disclaimer_tr(ind_h))
-                    parts.append(_standalone_disclaimer_html())
-                    final_t5_html = "\n".join(parts)
-                    render_clipboard_component(final_t5_html, f"t5_batch_merged_{len(flat_rows)}", height=min(1200, 320 + len(valid_items) * 140))
-                else:
-                    render_clipboard_component(batch_html, f"t5_batch_clip_{len(flat_rows)}", height=min(900, 260 + len(flat_rows) * 42))
-
+                valid_items = [x for x in batch_list if not x.get("empty")]
                 if valid_items:
-                    st.markdown("##### 🔍 경기별 상세 H2H 인포그래픽 개별 확인 & 복사 (클릭 시 펼침)")
+                    st.markdown("##### 🔍 경기별 통합 복사 (클릭 시 [해당 경기 H2H 요약 + 상세 인포그래픽] 원클릭 복사)")
                     for idx_b, b in enumerate(valid_items):
-                        with st.expander(f"⚔️ [{b['league']}] {b['home']} vs {b['away']} — {b['flat']['전체전적']} · 2.5오버 {b['flat']['2.5오버율']}", expanded=False):
+                        with st.expander(f"⚔️ [{b['league']}] {b['home']} vs {b['away']} — {b['flat']['전체전적']} · 2.5오버 {b['flat']['2.5오버율']} (통합 복사)", expanded=False):
+                            pair_sum_html = _generate_batch_h2h_html(
+                                [b["flat"]],
+                                custom_title=f"[{b['league']}] {b['home']} vs {b['away']} 역대 맞대결(H2H) 핵심 요약"
+                            )
                             ind_html = generate_naver_match_infographic(
                                 b["home"], b["away"], b["gauge_stats"], b["df_goals"],
                                 h2h_all_str=b["h2h_all_text"], h2h_exact_str=b["h2h_exact_text"]
                             )
-                            render_clipboard_component(ind_html, f"t5_batch_ind_{idx_b}_{b['home']}_{b['away']}", height=560)
+                            merged_h2h_html = (
+                                _strip_disclaimer_tr(pair_sum_html)
+                                + "\n<br>\n"
+                                + _strip_disclaimer_tr(ind_html)
+                                + "\n"
+                                + _standalone_disclaimer_html()
+                            )
+                            render_clipboard_component(merged_h2h_html, f"t5_match_merged_{idx_b}_{b['home']}_{b['away']}", height=860)
 
     st.markdown("---")
 
@@ -400,7 +393,8 @@ def render_tab5(spreadsheet_id):
                     sel_home_h2h, sel_away_h2h, bundle["gauge_stats"], bundle["df_goals"],
                     h2h_all_str=bundle["h2h_all_text"], h2h_exact_str=bundle["h2h_exact_text"]
                 )
-                render_clipboard_component(naver_info_html, "t4_clip", height=560)
+                clean_manual_html = _strip_disclaimer_tr(naver_info_html) + "\n" + _standalone_disclaimer_html()
+                render_clipboard_component(clean_manual_html, "t4_clip", height=620)
 
             st.markdown("---")
             st.markdown("### 📋 역대 맞대결 전체 경기 세부 내역")
