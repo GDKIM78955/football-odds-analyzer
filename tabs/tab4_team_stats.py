@@ -1,7 +1,35 @@
+import re
 import streamlit as st
 import pandas as pd
 from database import load_sheet_data
 from infographics import generate_naver_team_stats_infographic, render_clipboard_component
+
+
+def _strip_disclaimer_tr(html_str):
+    """통합 복사 시 개별 카드 하단의 중복 면책 조항 행(<tr>) 제거"""
+    return re.sub(
+        r'<tr\b[^>]*>(?:(?!<tr\b)[\s\S])*?⚖️\s*이용 안내 및 법적 면책 조항[\s\S]*?</tr>',
+        '',
+        str(html_str),
+        flags=re.IGNORECASE
+    )
+
+
+def _standalone_disclaimer_html():
+    """통합 복사 맨 하단에 1회만 부착되는 단일 테이블 법적 면책 조항"""
+    return """
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 14px auto 0 auto; border-collapse: collapse; background-color: #f8fafc; border: 1px solid #cbd5e1;">
+        <tr>
+            <td bgcolor="#f8fafc" style="background-color: #f8fafc; padding: 12px 16px; text-align: left; font-size: 11.5px; color: #475569; line-height: 1.75;">
+                <div style="font-weight: 800; color: #0f172a; margin-bottom: 4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
+                • 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>
+                • 제공되는 모든 통계 및 AI 시뮬레이션 지표는 과거 데이터와 해외 배당 흐름을 기반으로 한 순수 참고용 통계 자료입니다.<br>
+                • 스포츠 경기 특성상 돌발 변수(부상, 판정, 기후, 전술 변화 등)가 존재하므로 특정 결과의 적중을 확정하거나 보장하지 않습니다.<br>
+                • 본 자료를 바탕으로 행해진 모든 구매 및 판단에 대한 최종 책임은 이용자 본인에게 귀속되며, 채널 운영자는 일체의 민·형사상 손해배상 책임을 부담하지 않습니다.
+            </td>
+        </tr>
+    </table>
+    """
 
 
 def _compute_single_team_stats(df_target, team_name):
@@ -194,7 +222,7 @@ def render_tab4(spreadsheet_id):
     sel_team = c_f3.selectbox("경기목록 (팀이름)", available_teams, key="sel_stat_team")
 
     # =========================================================
-    # 📡 [신규] 라운드스캔 저장 경기 팀별 평균 일괄 보기 & 복사 (기본 접힘)
+    # 📡 라운드스캔 저장 경기 팀별 평균 일괄 보기 & 복사 (기본 접힘)
     # =========================================================
     with st.expander("📡 [라운드스캔 연동] 등록된 경기 팀별 세부 지표 한눈에 보기 & 일괄 복사", expanded=False):
         st.caption("라운드스캔 시트에 저장된 모든 경기의 홈·원정 팀 세부 지표 평균을 한 번에 계산해 요약표(전체 복사)와 팀별 상세 리포트를 제공합니다.")
@@ -243,9 +271,29 @@ def render_tab4(spreadsheet_id):
                 df_b_disp = pd.DataFrame(flat_rows)[["리그", "팀명", "경기수", "평균득점", "전/후반득점", "xG", "점유율(%)", "유효슈팅", "패스(%)", "경고", "주력전술"]]
                 st.dataframe(df_b_disp, use_container_width=True, hide_index=True)
 
-                st.markdown("##### 📋 [전체 일괄 복사] 라운드스캔 팀별 세부 지표 통합 요약표")
-                batch_html = _generate_batch_team_stats_html(flat_rows, st.session_state.get("t4_batch_season", sel_season))
-                render_clipboard_component(batch_html, f"t4_batch_clip_{len(flat_rows)}", height=min(920, 260 + len(flat_rows) * 44))
+                st.markdown("##### 📋 [전체 일괄 복사] 라운드스캔 팀별 세부 지표 통합 복사")
+                merge_all_t4 = st.checkbox(
+                    "📑 요약표 아래에 팀별 상세 인포그래픽까지 통째로 합쳐서 한 번에 복사하기 (면책조항 1회 자동 정리)",
+                    value=False,
+                    key="chk_t4_merge_all"
+                )
+                sn_lbl = st.session_state.get("t4_batch_season", sel_season)
+                batch_html = _generate_batch_team_stats_html(flat_rows, sn_lbl)
+
+                if merge_all_t4:
+                    parts = [_strip_disclaimer_tr(batch_html)]
+                    for it in batch_items:
+                        m_info = f"총 {it['total_cnt']}경기: 홈 {it['h_cnt']} / 원정 {it['a_cnt']}"
+                        ind_h = generate_naver_team_stats_infographic(
+                            it["team"], it["season"], it["league"], m_info,
+                            it["df_summary"], it["tac_df"], it["df_goals"]
+                        )
+                        parts.append("<br>" + _strip_disclaimer_tr(ind_h))
+                    parts.append(_standalone_disclaimer_html())
+                    final_t4_html = "\n".join(parts)
+                    render_clipboard_component(final_t4_html, f"t4_batch_merged_{len(flat_rows)}", height=min(1200, 320 + len(flat_rows) * 140))
+                else:
+                    render_clipboard_component(batch_html, f"t4_batch_clip_{len(flat_rows)}", height=min(920, 260 + len(flat_rows) * 44))
 
                 st.markdown("##### 🔍 팀별 상세 인포그래픽 개별 확인 & 복사 (클릭 시 펼침)")
                 for idx_b, it in enumerate(batch_items):
