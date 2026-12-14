@@ -1155,6 +1155,7 @@ def _disclaimer_tr(colspan, is_dark=True, pure_blog=False):
     """모든 블로그/카페 표 하단에 자동 부착되는 합법 안내 및 법적 면책 조항 행"""
     lines = (
         "• 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>"
+        "• 본 데이터는 AI 자동화 시스템을 통해 수집·기록되므로 일부 세부 수치에 미세한 오차가 발생할 수 있으나, 전체적인 분석 흐름과 통계 결과에는 큰 영향을 미치지 않습니다.<br>"
         "• 제공되는 모든 통계 및 AI 시뮬레이션 지표는 과거 데이터와 해외 배당 흐름을 기반으로 한 순수 참고용 통계 자료입니다.<br>"
         "• 스포츠 경기 특성상 돌발 변수(부상, 판정, 기후, 전술 변화 등)가 존재하므로 특정 결과의 적중을 확정하거나 보장하지 않습니다.<br>"
         "• 본 자료를 바탕으로 행해진 모든 구매 및 판단에 대한 최종 책임은 이용자 본인에게 귀속되며, 채널 운영자는 일체의 민·형사상 손해배상 책임을 부담하지 않습니다."
@@ -1589,7 +1590,7 @@ def _build_3line_summary(rpt):
 
 
 def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
-    """네이버 블로그/카페용 1:1 매치 프리뷰 (단일 3열 테이블 구조 + 면책조항)"""
+    """네이버 블로그/카페용 1:1 매치 프리뷰 (5열 대칭 고정 그리드 — 좌우 정렬·1줄 유지 + 면책조항)"""
     is_dark = (theme_mode == "dark")
     p = {
         "wrap_bg": "#0b1120" if is_dark else "#ffffff",
@@ -1610,7 +1611,8 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
     }
 
     def _logo_tag(src, alt_name):
-        if not src: return ""
+        if not src:
+            return ""
         return f"<img src='{src}' alt='{alt_name}' width='56' height='56' style='width: 56px; height: 56px; object-fit: contain; border: 0;' />"
 
     def _tape_row(label, h_val, a_val, h_txt, a_txt, lower_better=False, idx=0):
@@ -1623,14 +1625,14 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
         h_w = max(8, min(92, int(round((abs(h_val) / tot) * 100)))) if tot > 0 else 50
         return f"""
         <tr>
-            <td bgcolor="{bg}" style="padding: 10px 10px; width: 28%; font-size: 14px; font-weight: 800; color: {h_fg}; text-align: right; border-bottom: 1px solid {p['bd']};">{h_txt}</td>
-            <td bgcolor="{bg}" style="padding: 10px 8px; width: 44%; text-align: center; border-bottom: 1px solid {p['bd']};">
+            <td colspan="1" width="26%" bgcolor="{bg}" style="background-color: {bg}; padding: 10px 10px; width: 26%; font-size: 13.5px; font-weight: 800; color: {h_fg}; text-align: right; white-space: nowrap; border-bottom: 1px solid {p['bd']};">{h_txt}</td>
+            <td colspan="3" width="48%" bgcolor="{bg}" style="background-color: {bg}; padding: 10px 8px; width: 48%; text-align: center; border-bottom: 1px solid {p['bd']};">
                 <div style="font-size: 12px; font-weight: 700; color: {p['txt_sub']}; margin-bottom: 5px;">{label}</div>
                 <div style="width: 100%; height: 8px; background-color: {p['c_away']}; border-radius: 4px; overflow: hidden;">
                     <div style="width: {h_w}%; height: 8px; background-color: {p['c_home']};"></div>
                 </div>
             </td>
-            <td bgcolor="{bg}" style="padding: 10px 10px; width: 28%; font-size: 14px; font-weight: 800; color: {a_fg}; text-align: left; border-bottom: 1px solid {p['bd']};">{a_txt}</td>
+            <td colspan="1" width="26%" bgcolor="{bg}" style="background-color: {bg}; padding: 10px 10px; width: 26%; font-size: 13.5px; font-weight: 800; color: {a_fg}; text-align: left; white-space: nowrap; border-bottom: 1px solid {p['bd']};">{a_txt}</td>
         </tr>
         """
 
@@ -1647,33 +1649,47 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
     poiss = prev["poiss"]
     top3_html = " &nbsp;|&nbsp; ".join([f"<b style='color: {p['txt_main']};'>{sc}</b> ({pr}%)" for sc, pr in poiss["top3_scores"]])
     ev_badges_html = " &nbsp; ".join([f"<span style='background-color: #064e3b; color: #34d399; padding: 3px 9px; border-radius: 5px; font-size: 12px; font-weight: 800;'>{b}</span>" for b in prev["ev_badges"]]) if prev["ev_badges"] else f"<span style='color: {p['txt_sub']};'>배당 대비 뚜렷한 +EV 구간 없음 (균형 구간)</span>"
-    odds_str = f"배트맨 홈 {prev['bm_h']:.2f} · 무 {prev['bm_d']:.2f} · 원정 {prev['bm_a']:.2f}" if (prev["bm_h"] >= 1.01 and prev["bm_a"] >= 1.01) else "배당 미입력"
+    if prev["bm_h"] >= 1.01 and prev["bm_a"] >= 1.01:
+        odds_html = (
+            "<div style='font-size: 11px; color: #94a3b8; margin-top: 6px; line-height: 1.45; white-space: nowrap;'>"
+            f"배트맨 배당<br><b style='color: #e2e8f0; font-size: 11.5px;'>{prev['bm_h']:.2f} · {prev['bm_d']:.2f} · {prev['bm_a']:.2f}</b>"
+            "</div>"
+        )
+    else:
+        odds_html = "<div style='font-size: 11px; color: #94a3b8; margin-top: 6px; white-space: nowrap;'>배당 미입력</div>"
 
     return f"""
-    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']};">
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; table-layout: fixed; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']};">
+        <colgroup>
+            <col style="width: 26%;" />
+            <col style="width: 13%;" />
+            <col style="width: 22%;" />
+            <col style="width: 13%;" />
+            <col style="width: 26%;" />
+        </colgroup>
         <tr>
-            <td colspan="3" bgcolor="#0f172a" style="padding: 12px 16px 4px 16px; text-align: center; font-size: 12px; color: #fbbf24; font-weight: 800;">
+            <td colspan="5" bgcolor="#0f172a" style="background-color: #0f172a; padding: 12px 16px 4px 16px; text-align: center; font-size: 12px; color: #fbbf24; font-weight: 800;">
                 ⚔️ 1:1 MATCHUP PREVIEW &amp; POISSON PREDICTION ({prev['league']} · {prev['date']})
             </td>
         </tr>
         <tr>
-            <td bgcolor="#0f172a" style="width: 38%; padding: 12px 10px 18px 16px; text-align: center; vertical-align: middle;">
+            <td colspan="2" width="39%" bgcolor="#0f172a" style="background-color: #0f172a; width: 39%; padding: 12px 8px 18px 8px; text-align: center; vertical-align: middle;">
                 {_logo_tag(prev['h_logo'], prev['home'])}
-                <div style="font-size: 20px; font-weight: 900; color: #38bdf8; margin-top: 6px;">{prev['home']}</div>
-                <div style="font-size: 12px; color: #cbd5e1; margin-top: 3px;">HOME · {prev['h_grade']}등급 ({prev['h_avg']}점) · {prev['h_r5']}</div>
+                <div style="font-size: 19px; font-weight: 900; color: #38bdf8; margin-top: 6px; white-space: nowrap;">{prev['home']}</div>
+                <div style="font-size: 11.5px; color: #cbd5e1; margin-top: 4px; white-space: nowrap;">HOME · <b style="color: #f8fafc;">{prev['h_grade']}등급</b> ({prev['h_avg']}점) · {prev['h_r5']}</div>
             </td>
-            <td bgcolor="#0f172a" style="width: 24%; padding: 12px 4px 18px 4px; text-align: center; vertical-align: middle;">
-                <div style="font-size: 26px; font-weight: 900; color: #fbbf24;">VS</div>
-                <div style="font-size: 11px; color: #94a3b8; margin-top: 4px;">{odds_str}</div>
+            <td colspan="1" width="22%" bgcolor="#0f172a" style="background-color: #0f172a; width: 22%; padding: 12px 4px 18px 4px; text-align: center; vertical-align: middle;">
+                <div style="font-size: 26px; font-weight: 900; color: #fbbf24; line-height: 1.1;">VS</div>
+                {odds_html}
             </td>
-            <td bgcolor="#0f172a" style="width: 38%; padding: 12px 16px 18px 10px; text-align: center; vertical-align: middle;">
+            <td colspan="2" width="39%" bgcolor="#0f172a" style="background-color: #0f172a; width: 39%; padding: 12px 8px 18px 8px; text-align: center; vertical-align: middle;">
                 {_logo_tag(prev['a_logo'], prev['away'])}
-                <div style="font-size: 20px; font-weight: 900; color: #fb7185; margin-top: 6px;">{prev['away']}</div>
-                <div style="font-size: 12px; color: #cbd5e1; margin-top: 3px;">AWAY · {prev['a_grade']}등급 ({prev['a_avg']}점) · {prev['a_r5']}</div>
+                <div style="font-size: 19px; font-weight: 900; color: #fb7185; margin-top: 6px; white-space: nowrap;">{prev['away']}</div>
+                <div style="font-size: 11.5px; color: #cbd5e1; margin-top: 4px; white-space: nowrap;">AWAY · <b style="color: #f8fafc;">{prev['a_grade']}등급</b> ({prev['a_avg']}점) · {prev['a_r5']}</div>
             </td>
         </tr>
         <tr>
-            <td colspan="3" bgcolor="{p['row_bg2']}" style="padding: 14px 18px; font-size: 13.5px; color: {p['txt_body']}; line-height: 1.9; border-bottom: 1px solid {p['bd_strong']}; text-align: left;">
+            <td colspan="5" bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 14px 18px; font-size: 13.5px; color: {p['txt_body']}; line-height: 1.9; border-bottom: 1px solid {p['bd_strong']}; text-align: left;">
                 <b style="color: {p['c_gold']};">🎲 포아송 예상 스코어 TOP 3:</b> {top3_html} &nbsp;(기대득점 {poiss['lam_h']} vs {poiss['lam_a']})<br>
                 <b style="color: {p['txt_main']};">📊 동일배당 역대 흐름 (±0.03):</b> {prev['same_odds_summary']}<br>
                 <b style="color: {p['txt_main']};">📡 배트맨 vs 해외 배당 시그널:</b> {prev['odds_div_summary']}<br>
@@ -1684,58 +1700,58 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
             </td>
         </tr>
         <tr>
-            <th colspan="3" bgcolor="{p['sec_hdr_bg']}" style="padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
+            <th colspan="5" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
                 ⬡ 양 팀 6각형 전력 비교 &amp; 포아송 승부 확률
             </th>
         </tr>
         <tr>
-            <td colspan="3" bgcolor="{p['row_bg1']}" style="padding: 14px 12px; text-align: center; border-bottom: 1px solid {p['bd_strong']};">
+            <td colspan="5" bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 14px 12px; text-align: center; border-bottom: 1px solid {p['bd_strong']};">
                 <img src="{prev['chart_uri']}" alt="Head to Head Preview Chart" style="width: 100%; max-width: 780px; height: auto; border-radius: 8px; border: 1px solid {p['bd']};" />
             </td>
         </tr>
         <tr>
-            <th colspan="3" bgcolor="{p['sec_hdr_bg']}" style="padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
+            <th colspan="5" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
                 ⚖️ TALE OF THE TAPE — 🔵 {prev['home']}(홈 성적) vs 🔴 {prev['away']}(원정 성적)
             </th>
         </tr>
         {tape_html}
         <tr>
-            <th colspan="3" bgcolor="{p['sec_hdr_bg']}" style="padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-top: 1px solid {p['bd_strong']}; border-bottom: 1px solid {p['bd_strong']};">
+            <th colspan="5" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-top: 1px solid {p['bd_strong']}; border-bottom: 1px solid {p['bd_strong']};">
                 ♟️ 전술·경기 양상 &amp; 전반전(HT) 0.5 오버 · 골 타이밍 상성
             </th>
         </tr>
         <tr>
-            <td colspan="3" bgcolor="{p['row_bg1']}" style="padding: 13px 18px; font-size: 13.5px; color: {p['txt_body']}; line-height: 1.85; border-bottom: 1px solid {p['bd_strong']}; text-align: left;">
+            <td colspan="5" bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 13px 18px; font-size: 13.5px; color: {p['txt_body']}; line-height: 1.85; border-bottom: 1px solid {p['bd_strong']}; text-align: left;">
                 <b style="color: {p['txt_main']};">• 포메이션 &amp; 템포:</b> {prev['tactics_matchup']}<br>
                 <b style="color: {p['txt_main']};">• 전반전(HT) 특화:</b> {prev['ht_note']}<br>
                 <b style="color: {p['txt_main']};">• 골 타이밍 충돌:</b> {prev['goal_timing_note']}
             </td>
         </tr>
         <tr>
-            <th colspan="3" bgcolor="#0f172a" style="padding: 10px 16px; font-size: 14px; color: #34d399; text-align: left;">
+            <th colspan="5" bgcolor="#0f172a" style="background-color: #0f172a; padding: 10px 16px; font-size: 14px; color: #34d399; text-align: left;">
                 🎯 최종 데이터 픽 &amp; 리스크 경고
             </th>
         </tr>
         <tr>
-            <td colspan="3" bgcolor="{p['row_bg2']}" style="padding: 14px 18px; font-size: 14px; color: {p['txt_main']}; line-height: 1.9; border-bottom: 1px solid {p['bd_strong']}; text-align: left;">
+            <td colspan="5" bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 14px 18px; font-size: 14px; color: {p['txt_main']}; line-height: 1.9; border-bottom: 1px solid {p['bd_strong']}; text-align: left;">
                 <b style="color: {p['c_green']};">✅ 메인 픽:</b> {prev['main_pick']}<br>
                 <b style="color: {p['c_home']};">📌 서브 픽:</b> {prev['sub_pick']}<br>
                 <b style="color: {p['c_away']};">⚠️ 리스크 경고:</b> <span style="color: {p['txt_body']};">{prev['risk_warning']}</span>
             </td>
         </tr>
         <tr>
-            <th colspan="3" bgcolor="#0f172a" style="padding: 9px 16px; font-size: 13px; color: #fbbf24; text-align: left;">
+            <th colspan="5" bgcolor="#0f172a" style="background-color: #0f172a; padding: 9px 16px; font-size: 13px; color: #fbbf24; text-align: left;">
                 📖 처음 보시는 분들을 위한 포아송 예측 &amp; +EV 쉬운 설명서
             </th>
         </tr>
         <tr>
-            <td colspan="3" bgcolor="{p['row_bg1']}" style="padding: 12px 18px; font-size: 12.5px; color: {p['txt_body']}; line-height: 1.8; text-align: left;">
+            <td colspan="5" bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 12px 18px; font-size: 12.5px; color: {p['txt_body']}; line-height: 1.8; text-align: left;">
                 <b style="color: {p['txt_main']};">① 포아송(Poisson) 승부 예측이란?</b> 홈팀의 공격력(xG)과 원정팀의 수비력(xGA)을 수학 확률 모델에 넣어 0:0부터 6:6까지 모든 스코어가 나올 확률을 계산한 뒤, 가장 유력한 스코어와 승·무·패 확률을 도출하는 유럽 축구 데이터 분석 표준 기법입니다.<br>
                 <b style="color: {p['txt_main']};">② 가치 배당(+EV) &amp; 배당 시그널:</b> 데이터 확률보다 배트맨 배당이 후하면 (+EV·꿀배당), 반대로 배트맨이 해외보다 배당을 유독 낮췄으면(경계) 해당 결과를 강하게 의식하고 있다는 신호입니다.<br>
                 <b style="color: {p['txt_main']};">③ 동일배당 역대 흐름(±0.03):</b> 배트맨 및 해외 8개사 각각 자기 배당과 유사(±0.03)했던 과거 경기에서 실제로 홈승·무승부·원정승이 몇 % 비율로 터졌는지 합산한 통계입니다.
             </td>
         </tr>
-        {_disclaimer_tr(3, is_dark=is_dark)}
+        {_disclaimer_tr(5, is_dark=is_dark)}
     </table>
     """
 
