@@ -3,40 +3,266 @@ import pandas as pd
 from database import load_sheet_data
 from infographics import generate_naver_team_stats_infographic, render_clipboard_component
 
+
+def _compute_single_team_stats(df_target, team_name):
+    """단일 팀의 홈/원정/전체 세부 경기내용 평균 및 전술·득점 통계 계산"""
+    df_home_matches = df_target[df_target["홈팀"].astype(str).str.strip() == team_name]
+    df_away_matches = df_target[df_target["원정팀"].astype(str).str.strip() == team_name]
+
+    def to_num(series):
+        return pd.to_numeric(series.astype(str).str.replace("%", "").str.strip(), errors="coerce").fillna(0)
+
+    h_cnt = len(df_home_matches)
+    a_cnt = len(df_away_matches)
+    total_cnt = h_cnt + a_cnt
+    if total_cnt == 0:
+        return None
+
+    h_1h_goals = to_num(df_home_matches["전반득점_홈"]).sum() if h_cnt > 0 and "전반득점_홈" in df_home_matches.columns else 0
+    h_2h_goals = to_num(df_home_matches["후반득점_홈"]).sum() if h_cnt > 0 and "후반득점_홈" in df_home_matches.columns else 0
+    h_tot_goals = h_1h_goals + h_2h_goals
+
+    a_1h_goals = to_num(df_away_matches["전반득점_원"]).sum() if a_cnt > 0 and "전반득점_원" in df_away_matches.columns else 0
+    a_2h_goals = to_num(df_away_matches["후반득점_원"]).sum() if a_cnt > 0 and "후반득점_원" in df_away_matches.columns else 0
+    a_tot_goals = a_1h_goals + a_2h_goals
+
+    h_1h_avg = round(h_1h_goals / h_cnt, 2) if h_cnt > 0 else 0.0
+    h_2h_avg = round(h_2h_goals / h_cnt, 2) if h_cnt > 0 else 0.0
+    h_tot_avg = round(h_tot_goals / h_cnt, 2) if h_cnt > 0 else 0.0
+
+    a_1h_avg = round(a_1h_goals / a_cnt, 2) if a_cnt > 0 else 0.0
+    a_2h_avg = round(a_2h_goals / a_cnt, 2) if a_cnt > 0 else 0.0
+    a_tot_avg = round(a_tot_goals / a_cnt, 2) if a_cnt > 0 else 0.0
+
+    tot_1h_avg = round((h_1h_goals + a_1h_goals) / total_cnt, 2)
+    tot_2h_avg = round((h_2h_goals + a_2h_goals) / total_cnt, 2)
+    tot_all_avg = round((h_tot_goals + a_tot_goals) / total_cnt, 2)
+
+    def calc_avg(h_col, a_col):
+        h_val = to_num(df_home_matches[h_col]).mean() if h_cnt > 0 and h_col in df_home_matches.columns else 0.0
+        a_val = to_num(df_away_matches[a_col]).mean() if a_cnt > 0 and a_col in df_away_matches.columns else 0.0
+        h_sum = to_num(df_home_matches[h_col]).sum() if h_cnt > 0 and h_col in df_home_matches.columns else 0.0
+        a_sum = to_num(df_away_matches[a_col]).sum() if a_cnt > 0 and a_col in df_away_matches.columns else 0.0
+        tot_val = (h_sum + a_sum) / total_cnt
+        return round(h_val, 2), round(a_val, 2), round(tot_val, 2)
+
+    poss_h, poss_a, poss_tot = calc_avg("점유율_홈", "점유율_원")
+    sot_h, sot_a, sot_tot = calc_avg("유효슈팅_홈", "유효슈팅_원")
+    pass_h, pass_a, pass_tot = calc_avg("패스성공률_홈", "패스성공률_원")
+    yc_h, yc_a, yc_tot = calc_avg("경고_홈", "경고_원")
+    rc_h, rc_a, rc_tot = calc_avg("퇴장_홈", "퇴장_원")
+    xg_h, xg_a, xg_tot = calc_avg("xG_홈", "xG_원")
+    ratio_h, ratio_a, ratio_tot = calc_avg("유효슈팅비율_홈", "유효슈팅비율_원")
+
+    df_summary = pd.DataFrame({
+        "구분": ["점유율 (%)", "유효슈팅 (회)", "패스성공률 (%)", "경고 (회)", "퇴장 (회)", "xG (기대득점)", "유효슈팅비율 (%)"],
+        "홈 (Home)": [f"{poss_h}%", f"{sot_h}", f"{pass_h}%", f"{yc_h}", f"{rc_h}", f"{xg_h}", f"{ratio_h}%"],
+        "원정 (Away)": [f"{poss_a}%", f"{sot_a}", f"{pass_a}%", f"{yc_a}", f"{rc_a}", f"{xg_a}", f"{ratio_a}%"],
+        "시즌 전체 평균": [f"{poss_tot}%", f"{sot_tot}", f"{pass_tot}%", f"{yc_tot}", f"{rc_tot}", f"{xg_tot}", f"{ratio_tot}%"]
+    })
+
+    home_tacs = df_home_matches["전술_홈"].dropna().astype(str).str.strip().tolist() if "전술_홈" in df_home_matches.columns else []
+    away_tacs = df_away_matches["전술_원"].dropna().astype(str).str.strip().tolist() if "전술_원" in df_away_matches.columns else []
+    all_tacs = home_tacs + away_tacs
+    unique_tacs = sorted(list(set([t for t in all_tacs if t and t != "-"])))
+
+    tac_rows = []
+    main_tac = "-"
+    if unique_tacs and total_cnt > 0:
+        for t in unique_tacs:
+            h_c = home_tacs.count(t)
+            a_c = away_tacs.count(t)
+            tot_c = h_c + a_c
+            ratio = round((tot_c / total_cnt) * 100, 1)
+            tac_rows.append({
+                "전술 (포메이션)": t,
+                "전체 사용 횟수": f"{tot_c}회 ({ratio}%)",
+                "홈경기 사용": f"{h_c}회",
+                "원정경기 사용": f"{a_c}회",
+                "_cnt": tot_c
+            })
+        tac_rows.sort(key=lambda x: x["_cnt"], reverse=True)
+        main_tac = tac_rows[0]["전술 (포메이션)"]
+        for tr in tac_rows:
+            tr.pop("_cnt", None)
+    tac_df = pd.DataFrame(tac_rows) if tac_rows else pd.DataFrame()
+
+    df_goals = pd.DataFrame({
+        "구분": ["홈 (평균)", "원정 (평균)", "시즌 전체 평균"],
+        "전반 총득점": [int(h_1h_goals), int(a_1h_goals), "-"],
+        "후반 총득점": [int(h_2h_goals), int(a_2h_goals), "-"],
+        "총점": [int(h_tot_goals), int(a_tot_goals), "-"],
+        "전반 평균": [h_1h_avg, a_1h_avg, tot_1h_avg],
+        "후반 평균": [h_2h_avg, a_2h_avg, tot_2h_avg],
+        "합계 평균": [h_tot_avg, a_tot_avg, tot_all_avg]
+    })
+
+    return {
+        "team": team_name,
+        "total_cnt": total_cnt, "h_cnt": h_cnt, "a_cnt": a_cnt,
+        "df_summary": df_summary, "tac_df": tac_df, "df_goals": df_goals,
+        "flat": {
+            "팀명": team_name,
+            "경기수": f"{total_cnt}전 (홈{h_cnt}/원{a_cnt})",
+            "평균득점": tot_all_avg,
+            "전/후반득점": f"{tot_1h_avg} / {tot_2h_avg}",
+            "xG": xg_tot,
+            "점유율(%)": poss_tot,
+            "유효슈팅": sot_tot,
+            "패스(%)": pass_tot,
+            "경고": yc_tot,
+            "주력전술": main_tac
+        }
+    }
+
+
+def _generate_batch_team_stats_html(batch_rows, season_label):
+    """라운드스캔 전체 팀 세부 지표 평균 요약표 (네이버 블로그/카페용 단일 테이블 + 면책조항)"""
+    rows_html = ""
+    for i, r in enumerate(batch_rows, 1):
+        bg = "#ffffff" if i % 2 == 1 else "#f8fafc"
+        rows_html += f"""
+        <tr>
+            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 6px; font-size: 12.5px; color: #475569; text-align: center; border-bottom: 1px solid #e2e8f0;">{r['리그']}</td>
+            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 8px; font-size: 13px; font-weight: 800; color: #0f172a; text-align: left; border-bottom: 1px solid #e2e8f0;">{r['팀명']}<br><span style="font-size: 11px; font-weight: 500; color: #64748b;">{r['경기수']}</span></td>
+            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 6px; font-size: 13px; font-weight: 800; color: #1d4ed8; text-align: center; border-bottom: 1px solid #e2e8f0;">{r['평균득점']}골<br><span style="font-size: 11px; font-weight: 500; color: #64748b;">({r['전/후반득점']})</span></td>
+            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 6px; font-size: 13px; font-weight: 800; color: #047857; text-align: center; border-bottom: 1px solid #e2e8f0;">{r['xG']}</td>
+            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 6px; font-size: 12.5px; color: #334155; text-align: center; border-bottom: 1px solid #e2e8f0;">{r['점유율(%)']}%</td>
+            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 6px; font-size: 12.5px; color: #334155; text-align: center; border-bottom: 1px solid #e2e8f0;">{r['유효슈팅']}회</td>
+            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 6px; font-size: 12.5px; color: #334155; text-align: center; border-bottom: 1px solid #e2e8f0;">{r['패스(%)']}%</td>
+            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 6px; font-size: 12.5px; font-weight: 700; color: #0f172a; text-align: center; border-bottom: 1px solid #e2e8f0;">{r['주력전술']}</td>
+        </tr>
+        """
+
+    return f"""
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; background-color: #ffffff; border: 2px solid #1e293b;">
+        <tr>
+            <td colspan="8" bgcolor="#0f172a" style="background-color: #0f172a; padding: 16px 20px; text-align: left;">
+                <div style="font-size: 11.5px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">📈 ROUND SCAN TEAM AVERAGE STATS ({season_label})</div>
+                <div style="font-size: 20px; font-weight: 800; color: #ffffff;">이번 라운드 등록 팀 세부 경기내용 평균 총정리 ({len(batch_rows)}팀)</div>
+            </td>
+        </tr>
+        <tr>
+            <th bgcolor="#e2e8f0" style="background-color: #e2e8f0; padding: 8px 6px; font-size: 12px; color: #1e293b; text-align: center; border-bottom: 1px solid #cbd5e1;">리그</th>
+            <th bgcolor="#e2e8f0" style="background-color: #e2e8f0; padding: 8px 8px; font-size: 12px; color: #1e293b; text-align: left; border-bottom: 1px solid #cbd5e1;">팀명 (표본)</th>
+            <th bgcolor="#e2e8f0" style="background-color: #e2e8f0; padding: 8px 6px; font-size: 12px; color: #1e293b; text-align: center; border-bottom: 1px solid #cbd5e1;">평균득점 (전/후)</th>
+            <th bgcolor="#e2e8f0" style="background-color: #e2e8f0; padding: 8px 6px; font-size: 12px; color: #1e293b; text-align: center; border-bottom: 1px solid #cbd5e1;">평균 xG</th>
+            <th bgcolor="#e2e8f0" style="background-color: #e2e8f0; padding: 8px 6px; font-size: 12px; color: #1e293b; text-align: center; border-bottom: 1px solid #cbd5e1;">점유율</th>
+            <th bgcolor="#e2e8f0" style="background-color: #e2e8f0; padding: 8px 6px; font-size: 12px; color: #1e293b; text-align: center; border-bottom: 1px solid #cbd5e1;">유효슈팅</th>
+            <th bgcolor="#e2e8f0" style="background-color: #e2e8f0; padding: 8px 6px; font-size: 12px; color: #1e293b; text-align: center; border-bottom: 1px solid #cbd5e1;">패스성공</th>
+            <th bgcolor="#e2e8f0" style="background-color: #e2e8f0; padding: 8px 6px; font-size: 12px; color: #1e293b; text-align: center; border-bottom: 1px solid #cbd5e1;">주력전술</th>
+        </tr>
+        {rows_html}
+        <tr>
+            <td colspan="8" bgcolor="#f8fafc" style="background-color: #f8fafc; padding: 12px 16px; text-align: left; font-size: 11.5px; color: #475569; border-top: 1px solid #cbd5e1; line-height: 1.75;">
+                <div style="font-weight: 800; color: #0f172a; margin-bottom: 4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
+                • 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>
+                • 제공되는 모든 통계 및 AI 시뮬레이션 지표는 과거 데이터와 해외 배당 흐름을 기반으로 한 순수 참고용 통계 자료입니다.<br>
+                • 스포츠 경기 특성상 돌발 변수(부상, 판정, 기후, 전술 변화 등)가 존재하므로 특정 결과의 적중을 확정하거나 보장하지 않습니다.<br>
+                • 본 자료를 바탕으로 행해진 모든 구매 및 판단에 대한 최종 책임은 이용자 본인에게 귀속되며, 채널 운영자는 일체의 민·형사상 손해배상 책임을 부담하지 않습니다.
+            </td>
+        </tr>
+    </table>
+    """
+
+
 def render_tab4(spreadsheet_id):
     st.subheader("📈 팀별 과거 세부 경기내용 평균계산기 (단일 팀 기준)")
-    
+
     stats_sheet_name = "경기내용"
-    
-    # [최적화] 시트 데이터를 안전하게 로드 (실패 시 빈 데이터프레임)
+
     df_stats_all = pd.DataFrame()
     try:
         df_stats_all = load_sheet_data(stats_sheet_name, spreadsheet_id)
     except Exception:
         pass
-    
+
     c_f1, c_f2, c_f3 = st.columns(3)
-    available_seasons = sorted(df_stats_all["시즌"].dropna().unique().tolist()) if not df_stats_all.empty and "시즌" in df_stats_all.columns else ["25-26", "2025"]
-    available_leagues = sorted(df_stats_all["리그명"].dropna().unique().tolist()) if not df_stats_all.empty and "리그명" in df_stats_all.columns else ["PL", "EPL"]
-    
+    available_seasons = ["전체"] + sorted(df_stats_all["시즌"].dropna().astype(str).str.strip().unique().tolist(), reverse=True) if not df_stats_all.empty and "시즌" in df_stats_all.columns else ["전체", "25-26"]
+    available_leagues = ["전체"] + sorted(df_stats_all["리그명"].dropna().astype(str).str.strip().unique().tolist()) if not df_stats_all.empty and "리그명" in df_stats_all.columns else ["전체", "PL"]
+
     teams_set = set()
     if not df_stats_all.empty:
         if "홈팀" in df_stats_all.columns:
-            teams_set.update(df_stats_all["홈팀"].dropna().unique())
+            teams_set.update(df_stats_all["홈팀"].dropna().astype(str).str.strip().unique())
         if "원정팀" in df_stats_all.columns:
-            teams_set.update(df_stats_all["원정팀"].dropna().unique())
-    available_teams = sorted(list(teams_set)) if teams_set else ["맨체스터시티", "리버풀", "본머스", "웨스트햄"]
+            teams_set.update(df_stats_all["원정팀"].dropna().astype(str).str.strip().unique())
+    available_teams = sorted([t for t in teams_set if t]) if teams_set else ["맨체스터시티", "리버풀", "본머스", "웨스트햄"]
 
-    sel_season = c_f1.selectbox("시즌", available_seasons if available_seasons else ["전체"], key="sel_stat_season")
-    sel_league = c_f2.selectbox("경기구분 (리그)", available_leagues if available_leagues else ["전체"], key="sel_stat_league")
-    sel_team = c_f3.selectbox("경기목록 (팀이름)", available_teams if available_teams else ["팀 선택"], key="sel_stat_team")
+    sel_season = c_f1.selectbox("시즌", available_seasons, index=1 if len(available_seasons) > 1 else 0, key="sel_stat_season")
+    sel_league = c_f2.selectbox("경기구분 (리그)", available_leagues, index=0, key="sel_stat_league")
+    sel_team = c_f3.selectbox("경기목록 (팀이름)", available_teams, key="sel_stat_team")
+
+    # =========================================================
+    # 📡 [신규] 라운드스캔 저장 경기 팀별 평균 일괄 보기 & 복사 (기본 접힘)
+    # =========================================================
+    with st.expander("📡 [라운드스캔 연동] 등록된 경기 팀별 세부 지표 한눈에 보기 & 일괄 복사", expanded=False):
+        st.caption("라운드스캔 시트에 저장된 모든 경기의 홈·원정 팀 세부 지표 평균을 한 번에 계산해 요약표(전체 복사)와 팀별 상세 리포트를 제공합니다.")
+        if st.button("🚀 라운드스캔 전체 팀 세부 지표 일괄 불러오기", type="primary", use_container_width=True, key="btn_t4_batch_scan"):
+            df_rs = load_sheet_data("라운드스캔", spreadsheet_id)
+            if df_rs is None or df_rs.empty or "홈팀" not in df_rs.columns:
+                st.warning("⚠️ '라운드스캔' 시트에 등록된 경기가 없습니다.")
+                st.session_state.pop("t4_batch_results", None)
+            elif df_stats_all.empty:
+                st.warning("⚠️ '경기내용' 시트에 데이터가 없습니다.")
+                st.session_state.pop("t4_batch_results", None)
+            else:
+                with st.spinner("라운드스캔 등록 팀들의 세부 경기내용 평균을 일괄 계산 중입니다..."):
+                    df_base = df_stats_all.copy()
+                    if sel_season != "전체" and "시즌" in df_base.columns:
+                        df_base = df_base[df_base["시즌"].astype(str).str.strip() == sel_season]
+
+                    seen_teams = set()
+                    batch_items = []
+                    for _, r in df_rs.iterrows():
+                        lg = str(r.get("리그명", "")).strip() or "전체"
+                        for col_t in ["홈팀", "원정팀"]:
+                            tn = str(r.get(col_t, "")).strip()
+                            if not tn or tn in seen_teams:
+                                continue
+                            seen_teams.add(tn)
+                            df_lg = df_base[df_base["리그명"].astype(str).str.strip() == lg] if ("리그명" in df_base.columns and lg != "전체") else df_base
+                            res = _compute_single_team_stats(df_lg, tn)
+                            if res is None:
+                                res = _compute_single_team_stats(df_base, tn)
+                            if res:
+                                res["league"] = lg
+                                res["season"] = sel_season
+                                res["flat"]["리그"] = lg
+                                batch_items.append(res)
+
+                    st.session_state["t4_batch_results"] = batch_items
+                    st.session_state["t4_batch_season"] = sel_season
+
+        if "t4_batch_results" in st.session_state:
+            batch_items = st.session_state["t4_batch_results"]
+            if not batch_items:
+                st.info("💡 라운드스캔 팀 중 '경기내용' 시트에 매칭되는 기록이 없습니다.")
+            else:
+                flat_rows = [it["flat"] for it in batch_items]
+                df_b_disp = pd.DataFrame(flat_rows)[["리그", "팀명", "경기수", "평균득점", "전/후반득점", "xG", "점유율(%)", "유효슈팅", "패스(%)", "경고", "주력전술"]]
+                st.dataframe(df_b_disp, use_container_width=True, hide_index=True)
+
+                st.markdown("##### 📋 [전체 일괄 복사] 라운드스캔 팀별 세부 지표 통합 요약표")
+                batch_html = _generate_batch_team_stats_html(flat_rows, st.session_state.get("t4_batch_season", sel_season))
+                render_clipboard_component(batch_html, f"t4_batch_clip_{len(flat_rows)}", height=min(920, 260 + len(flat_rows) * 44))
+
+                st.markdown("##### 🔍 팀별 상세 인포그래픽 개별 확인 & 복사 (클릭 시 펼침)")
+                for idx_b, it in enumerate(batch_items):
+                    with st.expander(f"⚽ [{it['league']}] {it['team']} — {it['flat']['경기수']} · 평균 {it['flat']['평균득점']}골 · xG {it['flat']['xG']}", expanded=False):
+                        m_info = f"총 {it['total_cnt']}경기: 홈 {it['h_cnt']} / 원정 {it['a_cnt']}"
+                        ind_html = generate_naver_team_stats_infographic(
+                            it["team"], it["season"], it["league"], m_info,
+                            it["df_summary"], it["tac_df"], it["df_goals"]
+                        )
+                        render_clipboard_component(ind_html, f"t4_batch_ind_{idx_b}_{it['team']}", height=620)
 
     st.markdown("---")
 
     # =========================================================
-    # 🚀 [최적화] 분석 실행 버튼 도입 (무한 로딩 및 멈춤 방지)
+    # 🚀 기존 수동 단일 팀 세부 지표 분석 실행
     # =========================================================
-    st.markdown("### 🚀 팀 세부 지표 분석 실행")
+    st.markdown("### 🚀 단일 팀 세부 지표 분석 실행")
     st.info("💡 조건을 선택한 후 아래 버튼을 누르면 해당 팀의 세부 지표와 인포그래픽이 생성됩니다.")
 
     if st.button("🔥 팀 지표 분석 시작하기", type="primary", use_container_width=True):
@@ -46,140 +272,46 @@ def render_tab4(spreadsheet_id):
         else:
             with st.spinner(f"[{sel_team}]의 과거 경기 데이터를 분석 중입니다..."):
                 df_target = df_stats_all.copy()
-                if sel_season != "전체":
-                    df_target = df_target[df_target["시즌"] == sel_season]
-                if sel_league != "전체":
-                    df_target = df_target[df_target["리그명"] == sel_league]
+                if sel_season != "전체" and "시즌" in df_target.columns:
+                    df_target = df_target[df_target["시즌"].astype(str).str.strip() == sel_season]
+                if sel_league != "전체" and "리그명" in df_target.columns:
+                    df_target = df_target[df_target["리그명"].astype(str).str.strip() == sel_league]
 
-                df_home_matches = df_target[df_target["홈팀"] == sel_team]
-                df_away_matches = df_target[df_target["원정팀"] == sel_team]
-
-                def to_num(series):
-                    return pd.to_numeric(series.astype(str).str.replace("%", "").str.strip(), errors="coerce").fillna(0)
-
-                h_cnt = len(df_home_matches)
-                a_cnt = len(df_away_matches)
-                total_cnt = h_cnt + a_cnt
-
-                if total_cnt == 0:
+                res = _compute_single_team_stats(df_target, sel_team)
+                if res is None:
                     st.warning(f"💡 선택한 조건(시즌: {sel_season}, 리그: {sel_league})에 [{sel_team}]의 경기 기록이 없습니다.")
                     st.session_state["t4_analyzed"] = False
                 else:
-                    h_1h_goals = to_num(df_home_matches["전반득점_홈"]).sum() if h_cnt > 0 and "전반득점_홈" in df_home_matches.columns else 0
-                    h_2h_goals = to_num(df_home_matches["후반득점_홈"]).sum() if h_cnt > 0 and "후반득점_홈" in df_home_matches.columns else 0
-                    h_tot_goals = h_1h_goals + h_2h_goals
-
-                    a_1h_goals = to_num(df_away_matches["전반득점_원"]).sum() if a_cnt > 0 and "전반득점_원" in df_away_matches.columns else 0
-                    a_2h_goals = to_num(df_away_matches["후반득점_원"]).sum() if a_cnt > 0 and "후반득점_원" in df_away_matches.columns else 0
-                    a_tot_goals = a_1h_goals + a_2h_goals
-
-                    h_1h_avg = round(h_1h_goals / h_cnt, 2) if h_cnt > 0 else 0.0
-                    h_2h_avg = round(h_2h_goals / h_cnt, 2) if h_cnt > 0 else 0.0
-                    h_tot_avg = round(h_tot_goals / h_cnt, 2) if h_cnt > 0 else 0.0
-
-                    a_1h_avg = round(a_1h_goals / a_cnt, 2) if a_cnt > 0 else 0.0
-                    a_2h_avg = round(a_2h_goals / a_cnt, 2) if a_cnt > 0 else 0.0
-                    a_tot_avg = round(a_tot_goals / a_cnt, 2) if a_cnt > 0 else 0.0
-
-                    tot_1h_avg = round((h_1h_goals + a_1h_goals) / total_cnt, 2) if total_cnt > 0 else 0.0
-                    tot_2h_avg = round((h_2h_goals + a_2h_goals) / total_cnt, 2) if total_cnt > 0 else 0.0
-                    tot_all_avg = round((h_tot_goals + a_tot_goals) / total_cnt, 2) if total_cnt > 0 else 0.0
-
-                    def calc_avg(h_col, a_col):
-                        h_val = to_num(df_home_matches[h_col]).mean() if h_cnt > 0 and h_col in df_home_matches.columns else 0.0
-                        a_val = to_num(df_away_matches[a_col]).mean() if a_cnt > 0 and a_col in df_away_matches.columns else 0.0
-                        tot_val = (to_num(df_home_matches[h_col]).sum() + to_num(df_away_matches[a_col]).sum()) / total_cnt if total_cnt > 0 else 0.0
-                        return round(h_val, 2), round(a_val, 2), round(tot_val, 2)
-
-                    poss_h, poss_a, poss_tot = calc_avg("점유율_홈", "점유율_원")
-                    sot_h, sot_a, sot_tot = calc_avg("유효슈팅_홈", "유효슈팅_원")
-                    pass_h, pass_a, pass_tot = calc_avg("패스성공률_홈", "패스성공률_원")
-                    yc_h, yc_a, yc_tot = calc_avg("경고_홈", "경고_원")
-                    rc_h, rc_a, rc_tot = calc_avg("퇴장_홈", "퇴장_원")
-                    xg_h, xg_a, xg_tot = calc_avg("xG_홈", "xG_원")
-                    ratio_h, ratio_a, ratio_tot = calc_avg("유효슈팅비율_홈", "유효슈팅비율_원")
-
-                    stat_summary_data = {
-                        "구분": ["점유율 (%)", "유효슈팅 (회)", "패스성공률 (%)", "경고 (회)", "퇴장 (회)", "xG (기대득점)", "유효슈팅비율 (%)"],
-                        "홈 (Home)": [f"{poss_h}%", f"{sot_h}", f"{pass_h}%", f"{yc_h}", f"{rc_h}", f"{xg_h}", f"{ratio_h}%"],
-                        "원정 (Away)": [f"{poss_a}%", f"{sot_a}", f"{pass_a}%", f"{yc_a}", f"{rc_a}", f"{xg_a}", f"{ratio_a}%"],
-                        "시즌 전체 평균": [f"{poss_tot}%", f"{sot_tot}", f"{pass_tot}%", f"{yc_tot}", f"{rc_tot}", f"{xg_tot}", f"{ratio_tot}%"]
-                    }
-                    df_summary = pd.DataFrame(stat_summary_data)
-
-                    # 전술 분석
-                    home_tacs = df_home_matches["전술_홈"].dropna().astype(str).str.strip().tolist() if "전술_홈" in df_home_matches.columns else []
-                    away_tacs = df_away_matches["전술_원"].dropna().astype(str).str.strip().tolist() if "전술_원" in df_away_matches.columns else []
-                    all_tacs = home_tacs + away_tacs
-                    unique_tacs = sorted(list(set([t for t in all_tacs if t and t != "-"])))
-                    
-                    tac_rows = []
-                    if unique_tacs and total_cnt > 0:
-                        for t in unique_tacs:
-                            h_c = home_tacs.count(t)
-                            a_c = away_tacs.count(t)
-                            tot_c = h_c + a_c
-                            ratio = round((tot_c / total_cnt) * 100, 1)
-                            tac_rows.append({
-                                "전술 (포메이션)": t,
-                                "전체 사용 횟수": f"{tot_c}회 ({ratio}%)",
-                                "홈경기 사용": f"{h_c}회",
-                                "원정경기 사용": f"{a_c}회"
-                            })
-                    tac_df = pd.DataFrame(tac_rows).sort_values(by="전체 사용 횟수", ascending=False) if tac_rows else pd.DataFrame()
-
-                    # 득점 통계
-                    goal_table_data = {
-                        "구분": ["홈 (평균)", "원정 (평균)", "시즌 전체 평균"],
-                        "전반 총득점": [int(h_1h_goals), int(a_1h_goals), "-"],
-                        "후반 총득점": [int(h_2h_goals), int(a_2h_goals), "-"],
-                        "총점": [int(h_tot_goals), int(a_tot_goals), "-"],
-                        "전반 평균": [h_1h_avg, a_1h_avg, tot_1h_avg],
-                        "후반 평균": [h_2h_avg, a_2h_avg, tot_2h_avg],
-                        "합계 평균": [h_tot_avg, a_tot_avg, tot_all_avg]
-                    }
-                    df_goals = pd.DataFrame(goal_table_data)
-
-                    # 세션에 저장
                     st.session_state["t4_analyzed"] = True
-                    st.session_state["t4_total_cnt"] = total_cnt
-                    st.session_state["t4_h_cnt"] = h_cnt
-                    st.session_state["t4_a_cnt"] = a_cnt
-                    st.session_state["t4_df_summary"] = df_summary
-                    st.session_state["t4_tac_df"] = tac_df
-                    st.session_state["t4_df_goals"] = df_goals
+                    st.session_state["t4_res"] = res
+                    st.session_state["t4_meta"] = (sel_team, sel_season, sel_league)
 
-    # 분석 완료된 경우에만 결과 출력
-    if st.session_state.get("t4_analyzed", False):
-        total_cnt = st.session_state["t4_total_cnt"]
-        h_cnt = st.session_state["t4_h_cnt"]
-        a_cnt = st.session_state["t4_a_cnt"]
-        df_summary = st.session_state["t4_df_summary"]
-        tac_df = st.session_state["t4_tac_df"]
-        df_goals = st.session_state["t4_df_goals"]
+    if st.session_state.get("t4_analyzed", False) and "t4_res" in st.session_state:
+        res = st.session_state["t4_res"]
+        m_team, m_season, m_league = st.session_state.get("t4_meta", (sel_team, sel_season, sel_league))
 
-        st.markdown(f"### 📋 [{sel_team}] 시즌 평균 지표 종합 요약 (총 {total_cnt}경기: 홈 {h_cnt}경기 / 원정 {a_cnt}경기)")
-        st.dataframe(df_summary, use_container_width=True, hide_index=True)
+        st.markdown(f"### 📋 [{m_team}] 시즌 평균 지표 종합 요약 (총 {res['total_cnt']}경기: 홈 {res['h_cnt']}경기 / 원정 {res['a_cnt']}경기)")
+        st.dataframe(res["df_summary"], use_container_width=True, hide_index=True)
 
         st.markdown("---")
         st.markdown("### ♟️ 팀 전술(포메이션) 사용 횟수 및 비율")
-        if not tac_df.empty:
-            st.dataframe(tac_df, use_container_width=True, hide_index=True)
+        if not res["tac_df"].empty:
+            st.dataframe(res["tac_df"], use_container_width=True, hide_index=True)
         else:
             st.info("💡 등록된 전술 데이터가 없습니다.")
 
         st.markdown("---")
         st.markdown("### ⚽ 전/후반 득점 통계표")
-        st.dataframe(df_goals, use_container_width=True, hide_index=True)
-        
+        st.dataframe(res["df_goals"], use_container_width=True, hide_index=True)
+
         with st.expander("📊 / 📋 네이버 블로그/카페용 팀 지표 인포그래픽 도표 복사 (추천 ⭐)", expanded=True):
-            st.markdown(f"##### 🌟 [네이버 블로그/카페 전용] [{sel_team}] 시즌 지표 인포그래픽 카드")
+            st.markdown(f"##### 🌟 [네이버 블로그/카페 전용] [{m_team}] 시즌 지표 인포그래픽 카드")
             st.caption("초록색 버튼을 1번만 클릭하면 네이버 블로그 서식으로 복사됩니다. 블로그 글쓰기에서 Ctrl+V를 누르세요!")
 
-            match_info_str = f"총 {total_cnt}경기: 홈 {h_cnt} / 원정 {a_cnt}"
+            match_info_str = f"총 {res['total_cnt']}경기: 홈 {res['h_cnt']} / 원정 {res['a_cnt']}"
             naver_team_html = generate_naver_team_stats_infographic(
-                sel_team, sel_season, sel_league, match_info_str, 
-                df_summary, tac_df, df_goals
+                m_team, m_season, m_league, match_info_str,
+                res["df_summary"], res["tac_df"], res["df_goals"]
             )
 
             render_clipboard_component(naver_team_html, "t3_clip", height=620)
