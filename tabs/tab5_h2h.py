@@ -1,8 +1,37 @@
+import re
 import streamlit as st
 import pandas as pd
 import numpy as np
 from database import load_sheet_data
 from infographics import generate_naver_match_infographic, render_clipboard_component
+
+
+def _strip_disclaimer_tr(html_str):
+    """통합 복사 시 개별 카드 하단의 중복 면책 조항 행(<tr>) 제거"""
+    return re.sub(
+        r'<tr\b[^>]*>(?:(?!<tr\b)[\s\S])*?⚖️\s*이용 안내 및 법적 면책 조항[\s\S]*?</tr>',
+        '',
+        str(html_str),
+        flags=re.IGNORECASE
+    )
+
+
+def _standalone_disclaimer_html():
+    """통합 복사 맨 하단에 1회만 부착되는 단일 테이블 법적 면책 조항"""
+    return """
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 14px auto 0 auto; border-collapse: collapse; background-color: #f8fafc; border: 1px solid #cbd5e1;">
+        <tr>
+            <td bgcolor="#f8fafc" style="background-color: #f8fafc; padding: 12px 16px; text-align: left; font-size: 11.5px; color: #475569; line-height: 1.75;">
+                <div style="font-weight: 800; color: #0f172a; margin-bottom: 4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
+                • 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>
+                • 본 데이터는 AI 자동화 시스템을 통해 수집·기록되므로 일부 세부 수치에 미세한 오차가 발생할 수 있으나, 전체적인 분석 흐름과 통계 결과에는 큰 영향을 미치지 않습니다.<br>
+                • 제공되는 모든 통계 및 AI 시뮬레이션 지표는 과거 데이터와 해외 배당 흐름을 기반으로 한 순수 참고용 통계 자료입니다.<br>
+                • 스포츠 경기 특성상 돌발 변수(부상, 판정, 기후, 전술 변화 등)가 존재하므로 특정 결과의 적중을 확정하거나 보장하지 않습니다.<br>
+                • 본 자료를 바탕으로 행해진 모든 구매 및 판단에 대한 최종 책임은 이용자 본인에게 귀속되며, 채널 운영자는 일체의 민·형사상 손해배상 책임을 부담하지 않습니다.
+            </td>
+        </tr>
+    </table>
+    """
 
 
 def _to_num_val(val):
@@ -36,21 +65,30 @@ def _compute_h2h_pair_bundle(df_stats_h2h, home_team, away_team):
         if (h_g + a_g) > 2.5:
             ov25_cnt += 1
         if str(r["홈팀"]).strip() == home_team:
-            if h_g > a_g: h_wins += 1
-            elif h_g == a_g: draws += 1
-            else: a_wins += 1
+            if h_g > a_g:
+                h_wins += 1
+            elif h_g == a_g:
+                draws += 1
+            else:
+                a_wins += 1
         else:
-            if a_g > h_g: h_wins += 1
-            elif a_g == h_g: draws += 1
-            else: a_wins += 1
+            if a_g > h_g:
+                h_wins += 1
+            elif a_g == h_g:
+                draws += 1
+            else:
+                a_wins += 1
 
     ex_hw = ex_dr = ex_aw = 0
     for _, r in df_h2h_exact.iterrows():
         h_g = _to_num_val(r.get("전반득점_홈", 0)) + _to_num_val(r.get("후반득점_홈", 0))
         a_g = _to_num_val(r.get("전반득점_원", 0)) + _to_num_val(r.get("후반득점_원", 0))
-        if h_g > a_g: ex_hw += 1
-        elif h_g == a_g: ex_dr += 1
-        else: ex_aw += 1
+        if h_g > a_g:
+            ex_hw += 1
+        elif h_g == a_g:
+            ex_dr += 1
+        else:
+            ex_aw += 1
 
     h_win_pct = round((h_wins / total_n) * 100, 1)
     ov25_pct = round((ov25_cnt / total_n) * 100, 1)
@@ -66,11 +104,15 @@ def _compute_h2h_pair_bundle(df_stats_h2h, home_team, away_team):
         h_vals, a_vals = [], []
         for _, r in df_h2h_all.iterrows():
             if str(r["홈팀"]).strip() == home_team:
-                if col_h in r: h_vals.append(_to_num_val(r[col_h]))
-                if col_a in r: a_vals.append(_to_num_val(r[col_a]))
+                if col_h in r:
+                    h_vals.append(_to_num_val(r[col_h]))
+                if col_a in r:
+                    a_vals.append(_to_num_val(r[col_a]))
             else:
-                if col_a in r: h_vals.append(_to_num_val(r[col_a]))
-                if col_h in r: a_vals.append(_to_num_val(r[col_h]))
+                if col_a in r:
+                    h_vals.append(_to_num_val(r[col_a]))
+                if col_h in r:
+                    a_vals.append(_to_num_val(r[col_h]))
         return (round(float(np.mean(h_vals)), 2) if h_vals else 0.0), (round(float(np.mean(a_vals)), 2) if a_vals else 0.0)
 
     poss_h, poss_a = get_stat_avg("점유율_홈", "점유율_원")
@@ -91,15 +133,19 @@ def _compute_h2h_pair_bundle(df_stats_h2h, home_team, away_team):
     h_1h_list, h_2h_list, a_1h_list, a_2h_list = [], [], [], []
     for _, r in df_h2h_all.iterrows():
         if str(r["홈팀"]).strip() == home_team:
-            if "전술_홈" in r and str(r["전술_홈"]).strip(): home_tacs.append(str(r["전술_홈"]).strip())
-            if "전술_원" in r and str(r["전술_원"]).strip(): away_tacs.append(str(r["전술_원"]).strip())
+            if "전술_홈" in r and str(r["전술_홈"]).strip():
+                home_tacs.append(str(r["전술_홈"]).strip())
+            if "전술_원" in r and str(r["전술_원"]).strip():
+                away_tacs.append(str(r["전술_원"]).strip())
             h_1h_list.append(_to_num_val(r.get("전반득점_홈", 0)))
             h_2h_list.append(_to_num_val(r.get("후반득점_홈", 0)))
             a_1h_list.append(_to_num_val(r.get("전반득점_원", 0)))
             a_2h_list.append(_to_num_val(r.get("후반득점_원", 0)))
         else:
-            if "전술_원" in r and str(r["전술_원"]).strip(): home_tacs.append(str(r["전술_원"]).strip())
-            if "전술_홈" in r and str(r["전술_홈"]).strip(): away_tacs.append(str(r["전술_홈"]).strip())
+            if "전술_원" in r and str(r["전술_원"]).strip():
+                home_tacs.append(str(r["전술_원"]).strip())
+            if "전술_홈" in r and str(r["전술_홈"]).strip():
+                away_tacs.append(str(r["전술_홈"]).strip())
             h_1h_list.append(_to_num_val(r.get("전반득점_원", 0)))
             h_2h_list.append(_to_num_val(r.get("후반득점_원", 0)))
             a_1h_list.append(_to_num_val(r.get("전반득점_홈", 0)))
@@ -196,6 +242,7 @@ def _generate_batch_h2h_html(batch_rows):
             <td colspan="7" bgcolor="#f8fafc" style="background-color: #f8fafc; padding: 12px 16px; text-align: left; font-size: 11.5px; color: #475569; border-top: 1px solid #cbd5e1; line-height: 1.75;">
                 <div style="font-weight: 800; color: #0f172a; margin-bottom: 4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
                 • 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>
+                • 본 데이터는 AI 자동화 시스템을 통해 수집·기록되므로 일부 세부 수치에 미세한 오차가 발생할 수 있으나, 전체적인 분석 흐름과 통계 결과에는 큰 영향을 미치지 않습니다.<br>
                 • 제공되는 모든 통계 및 AI 시뮬레이션 지표는 과거 데이터와 해외 배당 흐름을 기반으로 한 순수 참고용 통계 자료입니다.<br>
                 • 스포츠 경기 특성상 돌발 변수(부상, 판정, 기후, 전술 변화 등)가 존재하므로 특정 결과의 적중을 확정하거나 보장하지 않습니다.<br>
                 • 본 자료를 바탕으로 행해진 모든 구매 및 판단에 대한 최종 책임은 이용자 본인에게 귀속되며, 채널 운영자는 일체의 민·형사상 손해배상 책임을 부담하지 않습니다.
@@ -213,7 +260,7 @@ def render_tab5(spreadsheet_id):
     df_stats_h2h = load_sheet_data(stats_sheet_name, spreadsheet_id)
 
     # =========================================================
-    # 📡 [신규] 라운드스캔 저장 경기 역대 맞대결(H2H) 일괄 보기 & 복사 (기본 접힘)
+    # 📡 라운드스캔 저장 경기 역대 맞대결(H2H) 일괄 보기 & 복사 (기본 접힘)
     # =========================================================
     with st.expander("📡 [라운드스캔 연동] 등록된 경기 역대 맞대결(H2H) 한눈에 보기 & 일괄 복사", expanded=False):
         st.caption("라운드스캔 시트에 저장된 모든 경기의 역대 맞대결(H2H)을 한 번에 계산해 통합 요약표(전체 복사)와 경기별 상세 카드를 제공합니다.")
@@ -261,11 +308,30 @@ def render_tab5(spreadsheet_id):
                 df_b_disp = pd.DataFrame(flat_rows)[["리그", "매치업", "전체전적", "동일홈/원정", "평균득점", "2.5오버율", "평균xG"]]
                 st.dataframe(df_b_disp, use_container_width=True, hide_index=True)
 
-                st.markdown("##### 📋 [전체 일괄 복사] 라운드스캔 역대 맞대결(H2H) 통합 요약표")
-                batch_html = _generate_batch_h2h_html(flat_rows)
-                render_clipboard_component(batch_html, f"t5_batch_clip_{len(flat_rows)}", height=min(900, 260 + len(flat_rows) * 42))
-
                 valid_items = [x for x in batch_list if not x.get("empty")]
+
+                st.markdown("##### 📋 [전체 일괄 복사] 라운드스캔 역대 맞대결(H2H) 통합 복사")
+                merge_all_t5 = st.checkbox(
+                    "📑 요약표 아래에 경기별 상세 인포그래픽까지 통째로 합쳐서 한 번에 복사하기 (면책조항 1회 자동 정리)",
+                    value=False,
+                    key="chk_t5_merge_all"
+                )
+                batch_html = _generate_batch_h2h_html(flat_rows)
+
+                if merge_all_t5 and valid_items:
+                    parts = [_strip_disclaimer_tr(batch_html)]
+                    for b in valid_items:
+                        ind_h = generate_naver_match_infographic(
+                            b["home"], b["away"], b["gauge_stats"], b["df_goals"],
+                            h2h_all_str=b["h2h_all_text"], h2h_exact_str=b["h2h_exact_text"]
+                        )
+                        parts.append("<br>" + _strip_disclaimer_tr(ind_h))
+                    parts.append(_standalone_disclaimer_html())
+                    final_t5_html = "\n".join(parts)
+                    render_clipboard_component(final_t5_html, f"t5_batch_merged_{len(flat_rows)}", height=min(1200, 320 + len(valid_items) * 140))
+                else:
+                    render_clipboard_component(batch_html, f"t5_batch_clip_{len(flat_rows)}", height=min(900, 260 + len(flat_rows) * 42))
+
                 if valid_items:
                     st.markdown("##### 🔍 경기별 상세 H2H 인포그래픽 개별 확인 & 복사 (클릭 시 펼침)")
                     for idx_b, b in enumerate(valid_items):
