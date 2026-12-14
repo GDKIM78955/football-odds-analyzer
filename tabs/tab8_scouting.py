@@ -3745,7 +3745,7 @@ def _build_matchup_preview_data(
 # ==================== PART 3-3 시작 ====================
 
 def _render_matchup_odds_band_controls(key_prefix, default_h_odd, default_a_odd, default_hc, default_ou):
-    """[서브탭 4 공용] 양 팀 맞춤 배당대 전적 설정 UI (오늘 배당 ± 오차 / 최소~최대 직접 지정)"""
+    """[서브탭 4 공용] 양 팀 맞춤 배당대 전적 설정 UI (기본 허용 오차 ±0.05)"""
     c1, c2, c3, c4 = st.columns([1.4, 1.1, 1.1, 1.2])
     mode = c1.radio(
         "배당 구간 설정 방식",
@@ -3777,7 +3777,7 @@ def _render_matchup_odds_band_controls(key_prefix, default_h_odd, default_a_odd,
     ou_val = c6.number_input("언오버 기준점", value=float(default_ou), step=0.5, format="%.1f", key=f"{key_prefix}_ob_ou")
 
     if mode.startswith("🎯"):
-        tol = c7.number_input("허용 오차 (±)", min_value=0.05, max_value=1.00, value=0.20, step=0.05, format="%.2f", key=f"{key_prefix}_ob_tol")
+        tol = c7.number_input("허용 오차 (±)", min_value=0.01, max_value=1.00, value=0.05, step=0.01, format="%.2f", key=f"{key_prefix}_ob_tol")
         c8.caption(f"홈: {default_h_odd:.2f}±{tol:.2f}\n원정: {default_a_odd:.2f}±{tol:.2f}" if (default_h_odd >= 1.01 and default_a_odd >= 1.01) else "배당 미입력 시 직접 지정 권장")
         h_lo = max(1.01, default_h_odd - tol) if default_h_odd >= 1.01 else 0.0
         h_hi = (default_h_odd + tol) if default_h_odd >= 1.01 else 0.0
@@ -3786,10 +3786,10 @@ def _render_matchup_odds_band_controls(key_prefix, default_h_odd, default_a_odd,
         h_base = default_h_odd if default_h_odd >= 1.01 else None
         a_base = default_a_odd if default_a_odd >= 1.01 else None
     else:
-        h_def_lo = max(1.01, round(default_h_odd - 0.20, 2)) if default_h_odd >= 1.01 else 1.30
-        h_def_hi = round(default_h_odd + 0.20, 2) if default_h_odd >= 1.01 else 1.80
-        a_def_lo = max(1.01, round(default_a_odd - 0.20, 2)) if default_a_odd >= 1.01 else 2.20
-        a_def_hi = round(default_a_odd + 0.20, 2) if default_a_odd >= 1.01 else 3.20
+        h_def_lo = max(1.01, round(default_h_odd - 0.05, 2)) if default_h_odd >= 1.01 else 1.30
+        h_def_hi = round(default_h_odd + 0.05, 2) if default_h_odd >= 1.01 else 1.80
+        a_def_lo = max(1.01, round(default_a_odd - 0.05, 2)) if default_a_odd >= 1.01 else 2.20
+        a_def_hi = round(default_a_odd + 0.05, 2) if default_a_odd >= 1.01 else 3.20
 
         h_lo = c7.number_input("홈 최소 배당", min_value=1.01, value=float(h_def_lo), step=0.05, format="%.2f", key=f"{key_prefix}_ob_hlo")
         h_hi = c8.number_input("홈 최대 배당", min_value=1.01, value=float(h_def_hi), step=0.05, format="%.2f", key=f"{key_prefix}_ob_hhi")
@@ -4139,7 +4139,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                     rec_html = generate_naver_round_rec_infographic(df_view, theme_mode=theme_mode)
                     render_clipboard_component(rec_html, f"t8_clip_rec_{theme_mode}", height=min(760, 220 + min(10, len(df_view)) * 52))
 
-    # ==================== 서브 탭 3: 개별 팀 종합 스카우팅 + 맞춤 배당대 전적 조회 ====================
+    # ==================== 서브 탭 3: 개별 팀 종합 스카우팅 + 라운드스캔 배당대 맞춤 전적 ====================
     elif active_subtab == SUBTAB_OPTIONS[2]:
         with st.expander("📡 [라운드스캔 연동] 등록된 경기별 팀 종합 스카우팅 한눈에 보기 & 통합 복사", expanded=False):
             st.caption("라운드스캔 경기를 매치업(홈 vs 원정) 단위로 묶어 전체 요약표와 각 경기별 [양 팀 요약 + 홈팀 상세 + 원정팀 상세] 통합 카드를 생성합니다.")
@@ -4228,6 +4228,93 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                             merged_parts.append(_standalone_disclaimer_html_t8(theme_mode=theme_mode))
                             render_clipboard_component("\n".join(merged_parts), f"t8_match_scout_merged_{idx_m}_{theme_mode}", height=1400)
 
+        # ---- [신규] 라운드스캔 연동 경기별 홈승·원정승 배당대 맞춤 전적 (원클릭 최소화 복사) ----
+        with st.expander("🎯 [라운드스캔 연동] 경기별 홈승·원정승 배당대 맞춤 전적 원클릭 복사 (허용오차 ±0.05 기본)", expanded=False):
+            st.caption("라운드스캔의 홈승·원정승 배당과 핸디·언오버 기준점을 자동 적용해, 각 경기마다 두 팀의 배당대 맞춤 전적만 깔끔하게 원클릭 복사할 수 있습니다.")
+            rc1, rc2, rc3 = st.columns(3)
+            rs_ob_tol = rc1.number_input("기본 허용 오차 (±)", min_value=0.01, max_value=1.00, value=0.05, step=0.01, format="%.2f", key="t8_rs_ob_tol")
+            rs_ob_venue = rc2.selectbox("장소 기준", ["홈은 홈만 · 원정은 원정만", "전체 (홈+원정 통합)"], index=0, key="t8_rs_ob_venue")
+            rs_ob_scope = rc3.selectbox("표본 기간", ["역대 전체 누적", "현재 시즌/리그 필터"], index=0, key="t8_rs_ob_scope")
+
+            if st.button("🚀 라운드스캔 경기별 배당대 맞춤 전적 일괄 불러오기", type="primary", use_container_width=True, key="btn_t8_rs_ob_load"):
+                fixtures_ob, _ = _load_round_scan_fixtures(spreadsheet_id, overseas_bookmakers)
+                if not fixtures_ob:
+                    st.warning("⚠️ '라운드스캔' 시트에 등록된 경기가 없습니다.")
+                    st.session_state.pop("t8_rs_ob_fixtures", None)
+                else:
+                    st.session_state["t8_rs_ob_fixtures"] = fixtures_ob
+
+            if "t8_rs_ob_fixtures" in st.session_state:
+                fx_list = st.session_state["t8_rs_ob_fixtures"]
+                bm_lookup_rs, _ = _build_odds_lookups_cached(spreadsheet_id, tuple(overseas_bookmakers))
+                df_src_rs = df_stats if rs_ob_scope.startswith("역대") else df_filtered
+                h_v = "홈만" if rs_ob_venue.startswith("홈은") else "전체"
+                a_v = "원정만" if rs_ob_venue.startswith("홈은") else "전체"
+
+                sum_rows = []
+                for idx_f, fx in enumerate(fx_list):
+                    lg_f = fx.get("league") or sel_league
+                    hm_f, aw_f = fx["home"], fx["away"]
+                    bm_h_f, bm_a_f = float(fx.get("bm_h", 0.0)), float(fx.get("bm_a", 0.0))
+                    hc_f, ou_f = float(fx.get("hc_line", -1.0)), float(fx.get("ou_line", 2.5))
+
+                    h_lo_f = max(1.01, bm_h_f - rs_ob_tol) if bm_h_f >= 1.01 else 0.0
+                    h_hi_f = (bm_h_f + rs_ob_tol) if bm_h_f >= 1.01 else 0.0
+                    a_lo_f = max(1.01, bm_a_f - rs_ob_tol) if bm_a_f >= 1.01 else 0.0
+                    a_hi_f = (bm_a_f + rs_ob_tol) if bm_a_f >= 1.01 else 0.0
+
+                    h_st = _compute_team_custom_odds_band_stats(
+                        df_src_rs, hm_f, bm_lookup_rs, h_lo_f, h_hi_f,
+                        venue_mode=h_v, hc_line=hc_f, ou_line=ou_f, base_odd=(bm_h_f if bm_h_f >= 1.01 else None)
+                    )
+                    a_st = _compute_team_custom_odds_band_stats(
+                        df_src_rs, aw_f, bm_lookup_rs, a_lo_f, a_hi_f,
+                        venue_mode=a_v, hc_line=-hc_f, ou_line=ou_f, base_odd=(bm_a_f if bm_a_f >= 1.01 else None)
+                    )
+                    sum_rows.append({
+                        "리그": lg_f,
+                        "매치업": f"{hm_f} vs {aw_f}",
+                        "홈 배당(±오차)": f"{bm_h_f:.2f} (±{rs_ob_tol:.2f})" if bm_h_f >= 1.01 else "미입력",
+                        "홈 구간전적": f"{h_st['w']}승{h_st['d']}무{h_st['l']}패 ({h_st['win_pct']}%)" if h_st["n"] > 0 else "0전",
+                        "원정 배당(±오차)": f"{bm_a_f:.2f} (±{rs_ob_tol:.2f})" if bm_a_f >= 1.01 else "미입력",
+                        "원정 구간전적": f"{a_st['w']}승{a_st['d']}무{a_st['l']}패 ({a_st['win_pct']}%)" if a_st["n"] > 0 else "0전",
+                        "핸디/언오버": f"{format_hc_label(hc_f)} / {ou_f}"
+                    })
+
+                st.dataframe(pd.DataFrame(sum_rows), use_container_width=True, hide_index=True)
+
+                st.markdown("##### 🔍 경기별 두 팀 배당대 맞춤 전적 원클릭 복사 (클릭 시 펼침)")
+                for idx_f, fx in enumerate(fx_list):
+                    lg_f = fx.get("league") or sel_league
+                    hm_f, aw_f = fx["home"], fx["away"]
+                    bm_h_f, bm_a_f = float(fx.get("bm_h", 0.0)), float(fx.get("bm_a", 0.0))
+                    hc_f, ou_f = float(fx.get("hc_line", -1.0)), float(fx.get("ou_line", 2.5))
+                    odd_lbl = f"홈 {bm_h_f:.2f} / 원정 {bm_a_f:.2f}" if (bm_h_f >= 1.01 and bm_a_f >= 1.01) else "배당 미입력"
+
+                    with st.expander(f"🎯 [{lg_f}] {hm_f} vs {aw_f} ({odd_lbl} · 핸디 {format_hc_label(hc_f)} · 언오버 {ou_f})", expanded=False):
+                        mc1, mc2, mc3, mc4, mc5 = st.columns(5)
+                        m_bh = mc1.number_input("홈 승배당", min_value=0.0, value=bm_h_f, step=0.05, format="%.2f", key=f"rs_ob_bh_{idx_f}")
+                        m_ba = mc2.number_input("원정 승배당", min_value=0.0, value=bm_a_f, step=0.05, format="%.2f", key=f"rs_ob_ba_{idx_f}")
+                        m_tol = mc3.number_input("허용 오차(±)", min_value=0.01, max_value=1.00, value=float(rs_ob_tol), step=0.01, format="%.2f", key=f"rs_ob_tol_{idx_f}")
+                        m_hc = mc4.number_input("핸디 기준점", value=hc_f, step=0.5, format="%.1f", key=f"rs_ob_hc_{idx_f}")
+                        m_ou = mc5.number_input("언오버 기준점", value=ou_f, step=0.5, format="%.1f", key=f"rs_ob_ou_{idx_f}")
+
+                        h_lo_m = max(1.01, m_bh - m_tol) if m_bh >= 1.01 else 0.0
+                        h_hi_m = (m_bh + m_tol) if m_bh >= 1.01 else 0.0
+                        a_lo_m = max(1.01, m_ba - m_tol) if m_ba >= 1.01 else 0.0
+                        a_hi_m = (m_ba + m_tol) if m_ba >= 1.01 else 0.0
+
+                        h_st_m = _compute_team_custom_odds_band_stats(
+                            df_src_rs, hm_f, bm_lookup_rs, h_lo_m, h_hi_m,
+                            venue_mode=h_v, hc_line=m_hc, ou_line=m_ou, base_odd=(m_bh if m_bh >= 1.01 else None)
+                        )
+                        a_st_m = _compute_team_custom_odds_band_stats(
+                            df_src_rs, aw_f, bm_lookup_rs, a_lo_m, a_hi_m,
+                            venue_mode=a_v, hc_line=-m_hc, ou_line=m_ou, base_odd=(m_ba if m_ba >= 1.01 else None)
+                        )
+                        pair_ob_html = generate_naver_matchup_odds_band_infographic(h_st_m, a_st_m, rs_ob_scope, theme_mode=theme_mode)
+                        render_clipboard_component(pair_ob_html, f"t8_rs_ob_pair_{idx_f}_{m_tol:.2f}_{theme_mode}", height=480)
+
         st.markdown("---")
         c_sel1, c_sel2 = st.columns(2)
         sel_team = c_sel1.selectbox("⚽ 분석할 팀 선택", available_teams, key="scout_team")
@@ -4279,7 +4366,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                 clean_ig_html = _strip_disclaimer_tr_t8(ig_html) + "\n" + _standalone_disclaimer_html_t8(theme_mode=theme_mode)
                 render_clipboard_component(clean_ig_html, f"t8_clip_scouting_v16_{theme_mode}", height=2000)
 
-        # ---- [신규] 단일 팀 맞춤 배당대 전적 분석 (사용자 자유 기준점) ----
+        # ---- 단일 팀 맞춤 배당대 전적 분석 (사용자 자유 기준점 · 기본 오차 ±0.05) ----
         st.markdown("---")
         with st.expander(f"🎯 [{sel_team}] 사용자 설정 배당대 맞춤 전적 분석 (배당 구간·핸디·언오버 자유 설정)", expanded=False):
             st.caption("배당 구간(기준 배당 ± 오차 또는 최소~최대 직접 입력)과 핸디캡·언오버 기준점을 매번 다르게 설정해 해당 팀의 실제 전적을 조회·복사할 수 있습니다.")
@@ -4291,7 +4378,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
             ob_v1, ob_v2, ob_v3, ob_v4 = st.columns(4)
             if s_mode.startswith("🎯"):
                 s_base = ob_v1.number_input("기준 배트맨 배당", min_value=1.01, value=1.60, step=0.05, format="%.2f", key="t8_s_ob_base")
-                s_tol = ob_v2.number_input("허용 오차 (±)", min_value=0.05, max_value=1.00, value=0.20, step=0.05, format="%.2f", key="t8_s_ob_tol")
+                s_tol = ob_v2.number_input("허용 오차 (±)", min_value=0.01, max_value=1.00, value=0.05, step=0.01, format="%.2f", key="t8_s_ob_tol")
                 s_lo, s_hi = max(1.01, s_base - s_tol), s_base + s_tol
             else:
                 s_lo = ob_v1.number_input("최소 배당", min_value=1.01, value=1.30, step=0.05, format="%.2f", key="t8_s_ob_lo")
@@ -4311,7 +4398,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
 
     # ==================== 서브 탭 4: 1:1 매치 프리뷰 + 맞춤 배당대 + 시뮬레이션 통합 복사 ====================
     elif active_subtab == SUBTAB_OPTIONS[3]:
-        st.caption("1:1 매치 프리뷰 · 오늘 설정 배당대 맞춤 전적 · 부상자 반영 10,000회 가상 시뮬레이션이 한 카드로 통합 복사됩니다.")
+        st.caption("1:1 매치 프리뷰 · 오늘 설정 배당대 맞춤 전적(기본 ±0.05) · 부상자 반영 10,000회 가상 시뮬레이션이 한 카드로 통합 복사됩니다.")
 
         with st.expander("📡 [라운드스캔 연동] 등록된 전체 경기 1:1 프리뷰 · 맞춤 배당대 · 시뮬레이션 통합 복사", expanded=False):
             st.caption("라운드스캔 시트의 모든 경기를 일괄 분석해 전체 요약표와 각 경기별 [1:1 프리뷰 + 맞춤 배당대 전적 + 부상자 시뮬레이션] 원클릭 복사를 제공합니다.")
@@ -4476,7 +4563,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                 sm3.metric(f"⚽ {prev['ou_line']} 오버 / BTTS", f"{sim['ov_pct']}% / {sim['btts_pct']}%", f"2골↑ 홈{sim['h_2g_pct']}% · 원{sim['a_2g_pct']}%")
                 sm4.metric("🏥 반영 결장자", f"홈 {sim['h_inj']['count']}명 / 원 {sim['a_inj']['count']}명", f"공격손실 홈-{sim['h_inj'].get('atk_drop_pct',0)}% / 원-{sim['a_inj'].get('atk_drop_pct',0)}%")
 
-            st.markdown("##### 🎯 양 팀 맞춤 배당대 전적 기준점 설정 (매번 자유 변경 가능)")
+            st.markdown("##### 🎯 양 팀 맞춤 배당대 전적 기준점 설정 (기본 ±0.05 · 매번 자유 변경 가능)")
             ob_m_cfg = _render_matchup_odds_band_controls(
                 "t8_manual_ob", prev["bm_h"], prev["bm_a"], prev["hc_line"], prev["ou_line"]
             )
