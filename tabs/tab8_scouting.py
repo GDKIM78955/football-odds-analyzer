@@ -1590,7 +1590,7 @@ def _build_3line_summary(rpt):
 
 
 def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
-    """네이버 블로그/카페용 1:1 매치 프리뷰 (5열 대칭 고정 그리드 — 좌우 정렬·1줄 유지 + 면책조항)"""
+    """네이버 블로그/카페용 1:1 매치 프리뷰 (5열 대칭 고정 그리드 + 엇박자·안전도·리그편차 통합)"""
     is_dark = (theme_mode == "dark")
     p = {
         "wrap_bg": "#0b1120" if is_dark else "#ffffff",
@@ -1695,6 +1695,9 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
                 <b style="color: {p['txt_main']};">📡 배트맨 vs 해외 배당 시그널:</b> {prev['odds_div_summary']}<br>
                 <b style="color: {p['txt_main']};">🔄 xPts 거품·불운 진단:</b> {prev['xpts_note']}<br>
                 <b style="color: {p['txt_main']};">📐 기준점 예측:</b> 핸디({format_hc_label(prev['hc_line'])}) 홈 적중 <b style="color: {p['c_home']};">{poiss['hc_w_pct']}%</b> · 언오버({prev['ou_line']}) 오버 <b style="color: {p['c_green']};">{poiss['ov_pct']}%</b><br>
+                <b style="color: {p['c_gold']};">🎯 배당·기준점 엇박자 진단:</b> {prev.get('mismatch_note', '-')}<br>
+                <b style="color: {p['txt_main']};">🛡️ 팀별 안전도(변동성):</b> {prev.get('stability_note', '-')}<br>
+                <b style="color: {p['txt_main']};">📈 리그 평균 대비 득실 편차:</b> {prev.get('league_rel_note', '-')}<br>
                 <b style="color: {p['txt_main']};">💎 가치 배당(+EV) 탐지:</b> {ev_badges_html}<br>
                 <b style="color: {p['txt_main']};">⚔️ 역대 맞대결(H2H):</b> {prev['h2h_summary']}
             </td>
@@ -1757,7 +1760,7 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
 
 
 def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
-    """네이버 블로그/카페용 개별 팀 종합 스카우팅 리포트 (42열 단일 테이블 + 면책조항)"""
+    """네이버 블로그/카페용 개별 팀 종합 스카우팅 리포트 (42열 단일 테이블 + 안전도·리그편차 통합)"""
     is_dark = (theme_mode == "dark")
 
     p = {
@@ -1878,7 +1881,7 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
                     <span style="display: inline-block; background-color: {rpt['grade_color']}; color: #0f172a; font-size: 14px; font-weight: 900; padding: 2px 9px; border-radius: 6px; vertical-align: middle; margin-left: 6px;">{rpt['grade']}등급</span>
                 </div>
                 <div style="font-size: 13px; font-weight: 600; color: #cbd5e1; margin-top: 5px;">
-                    총 {rpt['total_n']}경기 · {rpt['streak_text']} · {rpt['ha_gap_label']} · 종합 지수 {rpt['radar_avg']}점
+                    총 {rpt['total_n']}경기 · {rpt['streak_text']} · {rpt['ha_gap_label']} · {rpt.get('stability_label', '-')} · 종합 지수 {rpt['radar_avg']}점
                 </div>
                 <div style="margin-top: 4px;">{tags_html}</div>
             </td>
@@ -1983,11 +1986,13 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
                 <b style="color: {p['txt_main']};">• xG 결정력:</b> xG {rpt['avg_xg']} vs 득점 {rpt['avg_gf']} (<b style="color: {xg_fg};">{rpt['xg_diff']:+.2f}</b>)<br>
                 <b style="color: {p['txt_main']};">• xGA 수비력:</b> xGA {rpt['avg_xga']} vs 실점 {rpt['avg_ga']} (<b style="color: {xga_fg};">{rpt['xga_diff']:+.2f}</b>)<br>
                 <b style="color: {p['txt_main']};">• 압도 지표:</b> xGD <b style="color: {p['txt_main']};">{rpt['xgd']:+.2f}</b> · 유효슈팅 마진 <b style="color: {p['txt_main']};">{rpt['sot_margin']:+.1f}회</b><br>
+                <b style="color: {p['txt_main']};">• 리그 대비 편차:</b> <b style="color: {p['c_gold']};">{rpt.get('rel_league_note', '-')}</b><br>
                 <b style="color: {p['txt_main']};">• 공격 슈팅:</b> 슈팅당 xG <b style="color: {p['txt_main']};">{rpt['xg_per_shot']}</b> · 정확도 <b style="color: {p['txt_main']};">{rpt['shot_acc_pct']}%</b> · 전환율 <b style="color: {p['txt_main']};">{rpt['sot_conv_pct']}%</b><br>
                 <b style="color: {p['txt_main']};">• 수비/키퍼:</b> 허용 xGA/슛 <b style="color: {p['txt_main']};">{rpt['xga_per_shot']}</b> · 선방률 <b style="color: {p['c_green']};">{rpt['gk_save_pct']}%</b><br>
                 <b style="color: {p['txt_main']};">• 리그 순위:</b> 득점 <b style="color: {p['txt_main']};">{rpt['rank_gf']}</b> · 최소실점 <b style="color: {p['txt_main']};">{rpt['rank_ga']}</b> · xG <b style="color: {p['txt_main']};">{rpt['rank_xg']}</b>
             </td>
             <td colspan="21" bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 14px 16px; border-bottom: 1px solid {p['bd']}; font-size: 14px; color: {p['txt_body']}; line-height: 1.85; vertical-align: top; text-align: left;">
+                <b style="color: {p['txt_main']};">• 안전도(변동성):</b> <b style="color: {p['c_blue']};">{rpt.get('stability_label', '-')}</b> (변동지수 {rpt.get('stability_vol', 0.0)})<br>
                 <b style="color: {p['txt_main']};">• 전반 흐름:</b> 전반 득점률 <b style="color: {p['txt_main']};">{rpt['fh_score_pct']}%</b> · 전반 무실점 <b style="color: {p['txt_main']};">{rpt['fh_cs_pct']}%</b><br>
                 <b style="color: {p['txt_main']};">• 후반 집중력:</b> 후반 득실마진 <b style="color: {p['txt_main']};">{rpt['sh_gd_avg']:+.2f}골</b> · 후반 실점비중 <b style="color: {p['txt_main']};">{rpt['sh_ga_share']}%</b><br>
                 <b style="color: {p['txt_main']};">• 전반 리드 굳히기:</b> 승률 <b style="color: {p['c_blue']};">{rpt['ht_lead_win_pct']}%</b> ({rpt['ht_lead_str']})<br>
@@ -2718,13 +2723,28 @@ def _get_team_injury_impact(df_inj, team_name, season_filter="전체"):
 
 
 def _run_monte_carlo_match_sim(lam_h, lam_a, h_inj, a_inj, ou_line=2.5, hc_line=-1.0, n_sims=10000):
-    """부상자 전력 손실을 반영한 10,000회 몬테카를로 가상 경기 시뮬레이션"""
+    """부상자 반영 10,000회 몬테카를로 시뮬레이션 (+ 승무패·언오버 복합 시나리오 TOP 3 & 팀별 개별 득점 확률)"""
     adj_h = max(0.2, min(4.5, float(lam_h) * h_inj["atk_mult"] * a_inj["def_vuln_mult"]))
     adj_a = max(0.2, min(4.5, float(lam_a) * a_inj["atk_mult"] * h_inj["def_vuln_mult"]))
     rng = np.random.default_rng(42)
     sim_h, sim_a = rng.poisson(adj_h, n_sims), rng.poisson(adj_a, n_sims)
 
-    ov_pct = round(float(np.mean((sim_h + sim_a) > ou_line) * 100), 1)
+    tot_g = sim_h + sim_a
+    is_ov = tot_g > ou_line
+    is_un = ~is_ov
+    ov_pct = round(float(np.mean(is_ov) * 100), 1)
+
+    # 승무패 + 언오버 6대 복합 시나리오 확률 산출 후 TOP 3 추출
+    combos = [
+        (f"홈승 + {ou_line}오버", round(float(np.mean((sim_h > sim_a) & is_ov) * 100), 1)),
+        (f"홈승 + {ou_line}언더", round(float(np.mean((sim_h > sim_a) & is_un) * 100), 1)),
+        (f"무승부 + {ou_line}오버", round(float(np.mean((sim_h == sim_a) & is_ov) * 100), 1)),
+        (f"무승부 + {ou_line}언더", round(float(np.mean((sim_h == sim_a) & is_un) * 100), 1)),
+        (f"원정승 + {ou_line}오버", round(float(np.mean((sim_h < sim_a) & is_ov) * 100), 1)),
+        (f"원정승 + {ou_line}언더", round(float(np.mean((sim_h < sim_a) & is_un) * 100), 1)),
+    ]
+    combos.sort(key=lambda x: x[1], reverse=True)
+
     sc_cnt = Counter(zip(sim_h.tolist(), sim_a.tolist()))
     return {
         "n_sims": n_sims,
@@ -2736,8 +2756,11 @@ def _run_monte_carlo_match_sim(lam_h, lam_a, h_inj, a_inj, ou_line=2.5, hc_line=
         "ov_pct": ov_pct, "un_pct": round(100.0 - ov_pct, 1),
         "btts_pct": round(float(np.mean((sim_h > 0) & (sim_a > 0)) * 100), 1),
         "hc_w_pct": round(float(np.mean((sim_h + hc_line) > sim_a) * 100), 1),
+        "h_1g_pct": round(float(np.mean(sim_h >= 1) * 100), 1),
         "h_2g_pct": round(float(np.mean(sim_h >= 2) * 100), 1),
+        "a_1g_pct": round(float(np.mean(sim_a >= 1) * 100), 1),
         "a_2g_pct": round(float(np.mean(sim_a >= 2) * 100), 1),
+        "combo_top3": combos[:3],
         "top5_scores": [(f"{hg}:{ag}", round((c / n_sims) * 100, 1)) for (hg, ag), c in sc_cnt.most_common(5)],
         "h_inj": h_inj, "a_inj": a_inj
     }
@@ -2973,7 +2996,7 @@ def generate_naver_matchup_odds_band_infographic(home_stat, away_stat, scope_lab
 
 
 def generate_naver_simulation_infographic(prev, sim, theme_mode="dark"):
-    """네이버 블로그/카페용 부상자 반영 10,000회 가상 경기 시뮬레이션 카드 (단일 테이블 + 면책조항)"""
+    """네이버 블로그/카페용 부상자 반영 10,000회 가상 경기 시뮬레이션 카드 (+ 복합 시나리오 TOP 3 · 팀별 개별 득점 확률)"""
     is_dark = (theme_mode == "dark")
     p = {
         "wrap_bg": "#0b1120" if is_dark else "#ffffff", "wrap_bd": "#334155" if is_dark else "#1e293b",
@@ -2988,6 +3011,8 @@ def generate_naver_simulation_infographic(prev, sim, theme_mode="dark"):
     po = prev["poiss"]
     dh, dd, da = round(sim["hw_pct"] - po["hw_pct"], 1), round(sim["dr_pct"] - po["dr_pct"], 1), round(sim["aw_pct"] - po["aw_pct"], 1)
     top5_str = " &nbsp;|&nbsp; ".join([f"<b style='color:{p['txt']};'>{sc}</b> ({pr}%)" for sc, pr in sim["top5_scores"]])
+    combo_list = sim.get("combo_top3", [])
+    combo_str = " &nbsp;|&nbsp; ".join([f"<b style='color:{p['green'] if i == 0 else p['txt']};'>{'①②③'[i]} {lbl}</b> ({pr}%)" for i, (lbl, pr) in enumerate(combo_list)]) if combo_list else "-"
 
     def _inj_list_html(inj):
         if not inj["players"]:
@@ -3026,8 +3051,9 @@ def generate_naver_simulation_infographic(prev, sim, theme_mode="dark"):
         <tr>
             <td colspan="3" bgcolor="{p['row1']}" style="background-color: {p['row1']}; padding: 13px 18px; font-size: 13.5px; color: {p['body']}; line-height: 1.9; border-bottom: 1px solid {p['bd']}; text-align: left;">
                 <b style="color: {p['gold']};">🎲 최다 출현 예상 스코어 TOP 5:</b> {top5_str}<br>
+                <b style="color: {p['green']};">🎯 승무패 + 언오버 복합 시나리오 TOP 3:</b> {combo_str}<br>
                 <b style="color: {p['txt']};">⚽ 득점·기준점 시뮬레이션:</b> {prev['ou_line']} 오버 <b style="color: {p['green']};">{sim['ov_pct']}%</b> / 언더 {sim['un_pct']}% · 양팀득점(BTTS) <b style="color: {p['txt']};">{sim['btts_pct']}%</b> · 핸디({format_hc_label(prev['hc_line'])}) 홈 적중 <b style="color: {p['blue']};">{sim['hc_w_pct']}%</b><br>
-                <b style="color: {p['txt']};">🔥 멀티득점(2골↑) 확률:</b> 홈 {prev['home']} <b style="color: {p['blue']};">{sim['h_2g_pct']}%</b> &nbsp;|&nbsp; 원정 {prev['away']} <b style="color: {p['red']};">{sim['a_2g_pct']}%</b>
+                <b style="color: {p['txt']};">🔥 팀별 개별 득점 확률:</b> 홈 {prev['home']} <b style="color: {p['blue']};">1골↑ {sim.get('h_1g_pct', 0)}% · 2골↑ {sim['h_2g_pct']}%</b> &nbsp;|&nbsp; 원정 {prev['away']} <b style="color: {p['red']};">1골↑ {sim.get('a_1g_pct', 0)}% · 2골↑ {sim['a_2g_pct']}%</b>
             </td>
         </tr>
         <tr>
@@ -3080,6 +3106,20 @@ def _standalone_disclaimer_html_t8(theme_mode="dark"):
         </tr>
     </table>
     """
+
+
+def _calc_team_stability_grade(ms):
+    """[신규] 경기별 득실차·xGD 표준편차 기반 팀 안전도(변동성) 등급 산출"""
+    if len(ms) < 3:
+        return "표본 누적 중", 0.0
+    gd_std = float(np.std([m["gf"] - m["ga"] for m in ms]))
+    xgd_std = float(np.std([m["xg"] - m["xga"] for m in ms]))
+    vol_idx = round((gd_std * 0.6 + xgd_std * 0.4), 2)
+    if vol_idx <= 1.15:
+        return "🛡️ 안정형 (주력 추천)", vol_idx
+    if vol_idx <= 1.65:
+        return "⚖️ 보통 (표준 기복)", vol_idx
+    return "🎢 기복주의 (주력 제외 권장)", vol_idx
 
 
 def _generate_match_grouped_scouting_summary_html(match_pairs, season_label, theme_mode="dark", custom_title=None):
@@ -3208,11 +3248,12 @@ def _compute_single_team_scouting_report(
     bm_lookup, ov_lookup, logo_map, hc_lines_used, sel_ou_line,
     compare_team=None, use_transparent_logo=True
 ):
-    """단일 팀 종합 스카우팅 리포트 데이터 딕셔너리 생성 (수동·라운드스캔 일괄 공용)"""
+    """단일 팀 종합 스카우팅 리포트 데이터 생성 (+ 팀별 안전도 등급 · 리그 평균 대비 득실 편차%)"""
     raw_logo_url = _get_team_logo_url(logo_map, sel_team)
     logo_src = _make_transparent_logo_data_uri(raw_logo_url) if (raw_logo_url and use_transparent_logo) else raw_logo_url
 
     team_league_agg = {}
+    all_gf_pool, all_ga_pool = [], []
     for _, r in df_filtered.iterrows():
         hm, aw = str(r.get("홈팀", "")).strip(), str(r.get("원정팀", "")).strip()
         if not hm or not aw:
@@ -3220,11 +3261,16 @@ def _compute_single_team_scouting_report(
         hg = _to_float(r.get("전반득점_홈")) + _to_float(r.get("후반득점_홈"))
         ag = _to_float(r.get("전반득점_원")) + _to_float(r.get("후반득점_원"))
         h_xg, a_xg = _to_float(r.get("xG_홈")), _to_float(r.get("xG_원"))
+        all_gf_pool.extend([hg, ag])
+        all_ga_pool.extend([ag, hg])
         for t_name, gf, ga, xg in [(hm, hg, ag, h_xg), (aw, ag, hg, a_xg)]:
             team_league_agg.setdefault(t_name, {"gf": [], "ga": [], "xg": []})
             team_league_agg[t_name]["gf"].append(gf)
             team_league_agg[t_name]["ga"].append(ga)
             team_league_agg[t_name]["xg"].append(xg)
+
+    lg_avg_gf = float(np.mean(all_gf_pool)) if all_gf_pool else 1.35
+    lg_avg_ga = float(np.mean(all_ga_pool)) if all_ga_pool else 1.35
 
     def _get_rank_str(metric_key, ascending=False):
         avgs = [(tn, float(np.mean(v[metric_key]))) for tn, v in team_league_agg.items() if v[metric_key]]
@@ -3344,27 +3390,27 @@ def _compute_single_team_scouting_report(
     last_res = matches[-1]["res"]
     streak_cnt = 0
     for m in reversed(matches):
-        if m["res"] == last_res:
-            streak_cnt += 1
-        else:
-            break
-    if last_res == "승" and streak_cnt >= 2:
-        streak_text = f"🔥 최근 {streak_cnt}연승 중"
-    elif last_res == "패" and streak_cnt >= 2:
-        streak_text = f"❄️ 최근 {streak_cnt}연패 중"
+        if m["res"] == last_res: streak_cnt += 1
+        else: break
+    if last_res == "승" and streak_cnt >= 2: streak_text = f"🔥 최근 {streak_cnt}연승 중"
+    elif last_res == "패" and streak_cnt >= 2: streak_text = f"❄️ 최근 {streak_cnt}연패 중"
     else:
         unbeaten = 0
         for m in reversed(matches):
-            if m["res"] != "패":
-                unbeaten += 1
-            else:
-                break
+            if m["res"] != "패": unbeaten += 1
+            else: break
         streak_text = f"🛡️ 최근 {unbeaten}경기 무패" if unbeaten >= 3 else f"최근 경기: {last_res}"
 
     avg_gf, avg_ga = round(float(np.mean([m["gf"] for m in matches])), 2), round(float(np.mean([m["ga"] for m in matches])), 2)
     avg_xg, avg_xga = round(float(np.mean([m["xg"] for m in matches])), 2), round(float(np.mean([m["xga"] for m in matches])), 2)
     xg_diff, xga_diff, xgd = round(avg_gf - avg_xg, 2), round(avg_ga - avg_xga, 2), round(avg_xg - avg_xga, 2)
     sot_margin = round(float(np.mean([m["sot"] - m["opp_sot"] for m in matches])), 1)
+
+    # [신규] 팀별 안전도(변동성) 등급 & 리그 평균 대비 득실 편차(%)
+    stability_label, stability_vol = _calc_team_stability_grade(matches)
+    rel_gf_pct = round(((avg_gf - lg_avg_gf) / max(0.1, lg_avg_gf)) * 100, 1)
+    rel_ga_pct = round(((avg_ga - lg_avg_ga) / max(0.1, lg_avg_ga)) * 100, 1)
+    rel_league_note = f"득점 {rel_gf_pct:+.1f}% · 실점 {rel_ga_pct:+.1f}% (리그 평균 {lg_avg_gf:.2f}골 기준)"
 
     cs_pct = round((sum(1 for m in matches if m["ga"] == 0) / total_n) * 100, 1)
     gf2_pct = round((sum(1 for m in matches if m["gf"] >= 2) / total_n) * 100, 1)
@@ -3437,8 +3483,7 @@ def _compute_single_team_scouting_report(
     dog_pts_pct = round((sum(1 for m in dog_ms if m["res"] in ("승", "무")) / len(dog_ms)) * 100, 1) if dog_ms else 0.0
 
     def _tier_stat(sub_list):
-        if not sub_list:
-            return "-", "0전"
+        if not sub_list: return "-", "0전"
         tw = sum(1 for x in sub_list if x["res"] == "승")
         td = sum(1 for x in sub_list if x["res"] == "무")
         tl = len(sub_list) - tw - td
@@ -3527,6 +3572,8 @@ def _compute_single_team_scouting_report(
         "streak_text": streak_text,
         "avg_gf": avg_gf, "avg_ga": avg_ga, "avg_xg": avg_xg, "avg_xga": avg_xga,
         "xg_diff": xg_diff, "xga_diff": xga_diff, "xgd": xgd, "sot_margin": sot_margin,
+        "stability_label": stability_label, "stability_vol": stability_vol,
+        "rel_gf_pct": rel_gf_pct, "rel_ga_pct": rel_ga_pct, "rel_league_note": rel_league_note,
         "cs_pct": cs_pct, "gf2_pct": gf2_pct, "ga2_pct": ga2_pct,
         "xg_per_shot": xg_per_shot, "xga_per_shot": xga_per_shot, "shot_acc_pct": shot_acc_pct,
         "sot_conv_pct": sot_conv_pct, "gk_save_pct": gk_save_pct,
@@ -3584,7 +3631,7 @@ def _build_matchup_preview_data(
     ou_line=2.5, hc_line=-1.0, bm_h=0.0, bm_d=0.0, bm_a=0.0, ov_odds_dict=None,
     league_label="전체", date_label="-", use_transparent_logo=True
 ):
-    """1:1 매치 프리뷰 + 동일배당(±0.03) + 배당 괴리·편차 + xPts 진단 + 전반전(HT) 특화 + 최종픽"""
+    """1:1 매치 프리뷰 (+ 배당·기준점 엇박자 탐지 · 팀별 안전도 등급 · 리그 평균 대비 득실 편차%)"""
     if bm_h < 1.01 or bm_a < 1.01:
         bm_auto = _lookup_odds(bm_lookup, _norm_date(date_label), "", home_team, away_team)
         if bm_auto:
@@ -3592,6 +3639,18 @@ def _build_matchup_preview_data(
 
     h_ms = _extract_team_matches(df_filtered, home_team, bm_lookup)
     a_ms = _extract_team_matches(df_filtered, away_team, bm_lookup)
+
+    # 소속 리그 평균 득점(1팀 기준) 산출
+    df_lg_ref = df_filtered
+    if league_label and league_label not in ("전체", "-") and "리그명" in df_filtered.columns:
+        sub_lg = df_filtered[df_filtered["리그명"].astype(str).str.strip() == str(league_label).strip()]
+        if not sub_lg.empty:
+            df_lg_ref = sub_lg
+    lg_g_vals = []
+    for _, r in df_lg_ref.iterrows():
+        lg_g_vals.append(_to_float(r.get("전반득점_홈")) + _to_float(r.get("후반득점_홈")))
+        lg_g_vals.append(_to_float(r.get("전반득점_원")) + _to_float(r.get("후반득점_원")))
+    lg_avg_g = float(np.mean(lg_g_vals)) if lg_g_vals else 1.35
 
     def _calc_split(ms, want_home):
         sub = [m for m in ms if m["is_home"] == want_home] or ms
@@ -3611,13 +3670,11 @@ def _build_matchup_preview_data(
 
     def _calc_roi(ms):
         bm_v = [m for m in ms if m["odd"] >= 1.01]
-        if not bm_v:
-            return 0.0
+        if not bm_v: return 0.0
         return round(((sum(m["odd"] for m in bm_v if m["res"] == "승") - len(bm_v)) / len(bm_v)) * 100, 1)
 
     def _calc_xpts_diff(ms):
-        if not ms:
-            return 0.0
+        if not ms: return 0.0
         pts = sum(3 if m["res"] == "승" else (1 if m["res"] == "무" else 0) for m in ms)
         xpts = sum(_poisson_xpts(m["xg"], m["xga"]) for m in ms)
         return round(pts - xpts, 1)
@@ -3628,10 +3685,33 @@ def _build_matchup_preview_data(
     h_grade, _ = _calc_grade(h_avg)
     a_grade, _ = _calc_grade(a_avg)
 
+    # [신규] 양 팀 안전도(변동성) 등급 & 리그 평균 대비 득실 편차(%)
+    h_stab, _ = _calc_team_stability_grade(h_ms)
+    a_stab, _ = _calc_team_stability_grade(a_ms)
+    stability_note = f"홈 {h_stab} &nbsp;|&nbsp; 원정 {a_stab}"
+
+    h_rel_gf = round(((h_split["gf"] - lg_avg_g) / max(0.1, lg_avg_g)) * 100, 1)
+    h_rel_ga = round(((h_split["ga"] - lg_avg_g) / max(0.1, lg_avg_g)) * 100, 1)
+    a_rel_gf = round(((a_split["gf"] - lg_avg_g) / max(0.1, lg_avg_g)) * 100, 1)
+    a_rel_ga = round(((a_split["ga"] - lg_avg_g) / max(0.1, lg_avg_g)) * 100, 1)
+    league_rel_note = f"홈 득점 {h_rel_gf:+.0f}%·실점 {h_rel_ga:+.0f}% &nbsp;|&nbsp; 원정 득점 {a_rel_gf:+.0f}%·실점 {a_rel_ga:+.0f}% (리그 평균 {lg_avg_g:.2f}골 대비)"
+
     lam_h = ((h_split["xg"] + a_split["xga"]) / 2.0) * 1.05 if (h_split["xg"] > 0 or a_split["xga"] > 0) else 1.35
     lam_a = ((a_split["xg"] + h_split["xga"]) / 2.0) * 0.96 if (a_split["xg"] > 0 or h_split["xga"] > 0) else 1.10
     poiss = _poisson_match_probs(lam_h, lam_a, ou_line=ou_line, hc_line=hc_line)
     ev_badges, ev_detail = _calc_ev_badges(poiss, bm_h, bm_d, bm_a)
+
+    # [신규] 배당 vs 기준점 엇박자 (함정 핸디 · 꿀 언오버) 탐지
+    mm_tags = []
+    if bm_h >= 1.01 and bm_h <= 1.55 and hc_line <= -1.0 and poiss["hc_w_pct"] < 46.0:
+        mm_tags.append(f"🚨 함정 마핸 주의 (홈 정배 {bm_h:.2f} 대비 {format_hc_label(hc_line)} 적중 {poiss['hc_w_pct']}%)")
+    elif bm_a >= 1.01 and bm_a <= 1.60 and hc_line >= 1.0 and (100.0 - poiss["hc_w_pct"]) < 46.0:
+        mm_tags.append(f"🚨 원정 함정 마핸 주의 (원정 정배 {bm_a:.2f} 대비 핸디 우위 약함)")
+    if poiss["ov_pct"] >= 64.0 or (poiss["lam_h"] + poiss["lam_a"]) >= (ou_line + 0.65):
+        mm_tags.append(f"🍯 꿀 오버 포착 ({ou_line} 기준 오버 {poiss['ov_pct']}% · 합산 xG {poiss['lam_h']+poiss['lam_a']:.2f})")
+    elif poiss["ov_pct"] <= 36.0 or (poiss["lam_h"] + poiss["lam_a"]) <= (ou_line - 0.65):
+        mm_tags.append(f"🧊 꿀 언더 포착 ({ou_line} 기준 언더 {round(100-poiss['ov_pct'], 1)}% · 합산 xG {poiss['lam_h']+poiss['lam_a']:.2f})")
+    mismatch_note = " &nbsp;|&nbsp; ".join(mm_tags) if mm_tags else "⚖️ 배당·기준점 균형 (뚜렷한 함정·엇박자 없음)"
 
     div_sig = _calc_odds_divergence_signal((bm_h, bm_d, bm_a), ov_odds_dict or {})
     odds_div_summary = div_sig["summary"]
@@ -3648,10 +3728,8 @@ def _build_matchup_preview_data(
         spreadsheet_id, overseas_bookmakers, (bm_h, bm_d, bm_a), ov_odds_dict or {}, tol=SAME_ODDS_TOL
     )
     so_parts = []
-    if bm_so:
-        so_parts.append(f"배트맨({bm_so['n']}건): 홈승 {bm_so['h_pct']}% · 무 {bm_so['d_pct']}% · 원정승 {bm_so['a_pct']}%")
-    if ov_so:
-        so_parts.append(f"해외 {ov_so['bms']}개사({ov_so['n']}건): 홈승 {ov_so['h_pct']}% · 무 {ov_so['d_pct']}% · 원정승 {ov_so['a_pct']}%")
+    if bm_so: so_parts.append(f"배트맨({bm_so['n']}건): 홈승 {bm_so['h_pct']}% · 무 {bm_so['d_pct']}% · 원정승 {bm_so['a_pct']}%")
+    if ov_so: so_parts.append(f"해외 {ov_so['bms']}개사({ov_so['n']}건): 홈승 {ov_so['h_pct']}% · 무 {ov_so['d_pct']}% · 원정승 {ov_so['a_pct']}%")
     same_odds_summary = " &nbsp;|&nbsp; ".join(so_parts) if so_parts else "배당 미입력 또는 유사배당(±0.03) 표본 부족"
 
     def _main_tac(ms):
@@ -3696,13 +3774,11 @@ def _build_matchup_preview_data(
     if hw_p >= max(dr_p, aw_p):
         conf = "★★★★☆" if hw_p >= 55 else "★★★☆☆"
         main_pick = f"{home_team} 승 (포아송 {hw_p}% · 신뢰도 {conf})"
-        if bm_so and bm_so["h_pct"] >= 55:
-            main_pick += f" — 배트맨 동일배당({bm_so['h_pct']}%) 지지"
+        if bm_so and bm_so["h_pct"] >= 55: main_pick += f" — 배트맨 동일배당({bm_so['h_pct']}%) 지지"
     elif aw_p >= max(hw_p, dr_p):
         conf = "★★★★☆" if aw_p >= 52 else "★★★☆☆"
         main_pick = f"{away_team} 승 (포아송 {aw_p}% · 신뢰도 {conf})"
-        if bm_so and bm_so["a_pct"] >= 50:
-            main_pick += f" — 배트맨 동일배당({bm_so['a_pct']}%) 지지"
+        if bm_so and bm_so["a_pct"] >= 50: main_pick += f" — 배트맨 동일배당({bm_so['a_pct']}%) 지지"
     else:
         main_pick = f"무승부 또는 저득점 접전 (무 {dr_p}% · 예상 {poiss['top3_scores'][0][0]})"
 
@@ -3733,6 +3809,7 @@ def _build_matchup_preview_data(
         "a_grade": a_grade, "a_avg": a_avg, "a_r5": "".join(m["res"] for m in a_ms[-5:]) or "-",
         "h_radar": h_radar, "a_radar": a_radar, "h_split": h_split, "a_split": a_split,
         "h_roi": _calc_roi(h_ms), "a_roi": _calc_roi(a_ms),
+        "stability_note": stability_note, "league_rel_note": league_rel_note, "mismatch_note": mismatch_note,
         "poiss": poiss, "ev_badges": ev_badges, "ev_detail": ev_detail,
         "same_odds_summary": same_odds_summary, "odds_div_summary": odds_div_summary,
         "xpts_note": xpts_note, "tactics_matchup": tactics_matchup,
