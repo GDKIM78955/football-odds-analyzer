@@ -62,13 +62,11 @@ def auto_match_sheet_team(raw_name, existing_teams):
     norm_raw = re.sub(r"\s+", "", clean).lower()
     norm_map = {re.sub(r"\s+", "", t).lower(): t for t in existing_teams}
 
-    # 1) 공백/대소문자만 다른 경우
     if norm_raw in norm_map:
         return norm_map[norm_raw], "auto"
 
-    # 2) 포함 관계 (예: '레알마드' -> '레알마드리드', 'A빌라' -> '아스톤빌라')
     sub_candidates = []
-    kr_core = re.sub(r"^[a-zA-Z]+", "", norm_raw)  # 앞 영문 약자 제거 (A빌라 -> 빌라)
+    kr_core = re.sub(r"^[a-zA-Z]+", "", norm_raw)
     for n_sheet, orig_sheet in norm_map.items():
         if len(norm_raw) >= 2 and (norm_raw in n_sheet or n_sheet in norm_raw):
             sub_candidates.append((n_sheet, orig_sheet))
@@ -82,7 +80,6 @@ def auto_match_sheet_team(raw_name, existing_teams):
         )
         return best[1], "auto"
 
-    # 3) 문자열 유사도 매칭 (60% 이상 일치 시 자동 보정)
     close = difflib.get_close_matches(norm_raw, list(norm_map.keys()), n=1, cutoff=0.6)
     if close:
         return norm_map[close[0]], "auto"
@@ -91,7 +88,6 @@ def auto_match_sheet_team(raw_name, existing_teams):
 
 
 def make_team_check_label(h_status, a_status):
-    """홈/원정 매칭 결과에 따라 상태 배지 생성"""
     if h_status == "exact" and a_status == "exact":
         return "✅ 일치"
     missing = []
@@ -105,7 +101,6 @@ def make_team_check_label(h_status, a_status):
 
 
 def autocomplete_input(container, label, options, default_val="", key=None, placeholder="선택 또는 직접 입력 후 Enter"):
-    """접힌 상태에서 검색·선택 및 신규 항목 직접 입력을 지원하는 자동완성 위젯"""
     opts = list(options)
     if default_val and default_val not in opts:
         opts.insert(0, default_val)
@@ -158,6 +153,145 @@ def _parse_float(val, is_percent=False):
     if is_percent:
         return round(min(100.0, max(0.0, res)), 1)
     return round(max(0.0, res), 2)
+
+
+def _safe_odd(val):
+    try:
+        v = float(str(val).strip())
+        return round(v, 2) if v >= 1.01 else 0.0
+    except Exception:
+        return 0.0
+
+
+def load_odds_from_scan_sheet(spreadsheet_id, home, away, target_bms):
+    """'라운드스캔' 시트에서 현재 경기(홈팀 vs 원정팀)의 저장된 배당을 찾아 반환"""
+    df_scan = load_sheet_data("라운드스캔", spreadsheet_id)
+    if df_scan is None or df_scan.empty or "홈팀" not in df_scan.columns:
+        return {}
+
+    nh = re.sub(r"\s+", "", str(home)).lower()
+    na = re.sub(r"\s+", "", str(away)).lower()
+    if not nh or not na:
+        return {}
+
+    matched_row = None
+    for _, r in df_scan.iloc[::-1].iterrows():
+        rh = re.sub(r"\s+", "", str(r.get("홈팀", ""))).lower()
+        ra = re.sub(r"\s+", "", str(r.get("원정팀", ""))).lower()
+        if rh == nh and ra == na:
+            matched_row = r
+            break
+
+    if matched_row is None:
+        return {}
+
+    found = {}
+    for bm in target_bms:
+        oh = _safe_odd(matched_row.get(f"{bm}_홈", 0.0))
+        od = _safe_odd(matched_row.get(f"{bm}_무", 0.0))
+        oa = _safe_odd(matched_row.get(f"{bm}_원", 0.0))
+        if oh > 0 and od > 0 and oa > 0:
+            found[bm] = (oh, od, oa)
+    return found
+
+
+def render_overseas_odds_ai_box(key_prefix, spreadsheet_id, home, away, target_bms, odds_key_fn):
+    """해외 배당 자동 입력 박스: (1) 라운드스캔 시트 불러오기 + (2) 오즈포탈 1순위 / 보조사이트 2순위 스샷 AI"""
+    gemini_api_key = st.secrets.get("GEMINI_API_KEY", "")
+    msg_key = f"{key_prefix}_odds_ai_msg"
+
+    with st.container(border=True):
+        st.markdown("**🌐 해외 배당 자동 입력 (라운드스캔 연동 + 오즈포탈 1순위 스샷 AI)**")
+
+        c_btn1, c_btn2 = st.columns([1.2, 1.8])
+        with c_btn1:
+            if st.button("📥 라운드스캔 시트 배당 불러오기 (피나클 등)", use_container_width=True, key=f"{key_prefix}_btn_load_scan"):
+                found_odds = load_odds_from_scan_sheet(spreadsheet_id, home, away, target_bms)
+                if not found_odds:
+                    st.warning(f"`라운드스캔` 시트에서 [{home} vs {away}] 배당을 찾지 못했습니다.")
+                else:
+                    for bm, (oh, od, oa) in found_odds.items():
+                        kh, kd, ka = odds_key_fn(bm)
+                        st.session_state[kh] = float(oh)
+                        st.session_state[kd] = float(od)
+                        st.session_state[ka] = float(oa)
+                    st.session_state[msg_key] = f"✅ `라운드스캔` 시트에서 {len(found_odds)}개사({', '.join(found_odds.keys())}) 배당을 불러왔습니다!"
+                    st.rerun()
+
+        with c_btn2:
+            st.caption("💡 피나클 등 API 배당을 먼저 불러온 뒤, 아래에서 오즈포탈(1순위) ➔ 보조사이트(2순위) 스샷을 올리세요.")
+
+        c_up1, c_up2 = st.columns(2)
+        with c_up1:
+            op_files = st.file_uploader(
+                "🥇 1순위: 오즈포탈 스샷 (최우선 반영)",
+                type=["png", "jpg", "jpeg", "webp"],
+                accept_multiple_files=True,
+                key=f"{key_prefix}_op_uploader",
+            )
+        with c_up2:
+            sub_files = st.file_uploader(
+                "🥈 2순위: 보조 사이트 스샷 (빈칸만 채우기)",
+                type=["png", "jpg", "jpeg", "webp"],
+                accept_multiple_files=True,
+                key=f"{key_prefix}_sub_uploader",
+            )
+
+        if st.button("🤖 스샷에서 해외 배당 읽어 자동 채우기 (1순위 우선)", type="primary", use_container_width=True, key=f"{key_prefix}_btn_odds_ai"):
+            if not gemini_api_key:
+                st.error("Secrets에 `GEMINI_API_KEY`가 등록되어 있지 않습니다.")
+            elif not op_files and not sub_files:
+                st.warning("1순위(오즈포탈) 또는 2순위(보조 사이트) 스샷을 1장 이상 올려주세요.")
+            else:
+                with st.spinner("Gemini AI가 해외 배당 스샷을 읽고 있습니다..."):
+                    try:
+                        filled_bms = []
+                        bm_lookup = {b.lower(): b for b in target_bms}
+
+                        # 1순위: 오즈포탈 스샷 (무조건 우선 덮어쓰기)
+                        if op_files:
+                            ex_op = extract_odds_from_images(gemini_api_key, op_files, target_bms)
+                            for item in ex_op:
+                                for bm_raw, vals in item.get("odds", {}).items():
+                                    bm_key = bm_lookup.get(str(bm_raw).strip().lower())
+                                    if bm_key and isinstance(vals, list) and len(vals) == 3:
+                                        oh, od, oa = _safe_odd(vals[0]), _safe_odd(vals[1]), _safe_odd(vals[2])
+                                        if oh > 0 and od > 0 and oa > 0:
+                                            kh, kd, ka = odds_key_fn(bm_key)
+                                            st.session_state[kh] = oh
+                                            st.session_state[kd] = od
+                                            st.session_state[ka] = oa
+                                            if bm_key not in filled_bms:
+                                                filled_bms.append(bm_key)
+
+                        # 2순위: 보조 사이트 스샷 (현재 값이 0.0인 빈칸만 채우기)
+                        if sub_files:
+                            ex_sub = extract_odds_from_images(gemini_api_key, sub_files, target_bms)
+                            for item in ex_sub:
+                                for bm_raw, vals in item.get("odds", {}).items():
+                                    bm_key = bm_lookup.get(str(bm_raw).strip().lower())
+                                    if bm_key and isinstance(vals, list) and len(vals) == 3:
+                                        kh, kd, ka = odds_key_fn(bm_key)
+                                        cur_h = float(st.session_state.get(kh, 0.0) or 0.0)
+                                        if cur_h <= 0.0:
+                                            oh, od, oa = _safe_odd(vals[0]), _safe_odd(vals[1]), _safe_odd(vals[2])
+                                            if oh > 0 and od > 0 and oa > 0:
+                                                st.session_state[kh] = oh
+                                                st.session_state[kd] = od
+                                                st.session_state[ka] = oa
+                                                if bm_key not in filled_bms:
+                                                    filled_bms.append(bm_key)
+
+                        if filled_bms:
+                            st.session_state[msg_key] = f"✅ 총 {len(filled_bms)}개사({', '.join(filled_bms)}) 배당 자동 입력 완료!"
+                            st.rerun()
+                        else:
+                            st.warning("이미지에서 새로 채울 수 있는 해외 배당을 찾지 못했습니다.")
+                    except Exception as e:
+                        st.error(f"AI 분석 오류: {e}")
+
+        if msg_key in st.session_state:
+            st.success(st.session_state.pop(msg_key))
 
 
 def extract_fotmob_stats_from_images(gemini_api_key, uploaded_files, home_hint="", away_hint=""):
@@ -233,7 +367,6 @@ def extract_fotmob_stats_from_images(gemini_api_key, uploaded_files, home_hint="
 
 
 def apply_fotmob_stats_to_state(stats_json, key_map):
-    """추출된 스탯 중 null이 아닌 항목만 해당 위젯 세션 상태에 반영"""
     int_fields = {
         "home_1h", "home_2h", "away_1h", "away_2h",
         "home_shots", "away_shots", "home_sot", "away_sot",
@@ -273,7 +406,6 @@ def apply_fotmob_stats_to_state(stats_json, key_map):
 
 
 def render_fotmob_ai_box(key_prefix, key_map, home_hint="", away_hint=""):
-    """스탯 입력칸 바로 위에 배치되는 풋몹 스샷 AI 자동 입력 박스"""
     gemini_api_key = st.secrets.get("GEMINI_API_KEY", "")
     msg_key = f"{key_prefix}_fotmob_msg"
 
@@ -309,7 +441,6 @@ def render_fotmob_ai_box(key_prefix, key_map, home_hint="", away_hint=""):
 
 
 def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
-    """1단계 와이즈토토 스샷 AI 일괄 등록 + 시트 팀명 자동 보정 + 리그 필터/정렬 + 수동 수정"""
     gemini_api_key = st.secrets.get("GEMINI_API_KEY", "")
     existing_teams = set(ac_teams)
 
@@ -364,7 +495,7 @@ def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
                             df_wt = pd.DataFrame(rows).sort_values(["리그명", "경기날짜"]).reset_index(drop=True)
                             st.session_state.t1_wt_df = df_wt
                             st.session_state.pop("t1_wt_league_filter", None)
-                            st.success(f"🎉 총 {len(df_wt)}경기 추출 & 시트 팀명 자동 보정 완료! `🔄 자동보정`이나 `⚠️ 확인` 항목만 확인해 주세요.")
+                            st.success(f"🎉 총 {len(df_wt)}경기 추출 & 시트 팀명 자동 보정 완료!")
                             st.rerun()
                         else:
                             st.warning("이미지에서 경기를 찾지 못했습니다.")
@@ -459,7 +590,7 @@ def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
                     if st.button("🗑️ 표 비우기", use_container_width=True, key="btn_t1_wt_clear"):
                         st.session_state.t1_wt_df = pd.DataFrame()
                         st.rerun()
-# ==================== PART 1 끝 (엔터 1번 후 PART 2 유지) ====================
+# ==================== PART 1 끝 (엔터 1번 후 PART 2 붙여넣기) ====================
 # ==================== PART 2 시작 ====================
 def render_tab1(spreadsheet_id, bookmakers):
     st.subheader("📝 경기 데이터 입력 & 저장")
@@ -481,10 +612,8 @@ def render_tab1(spreadsheet_id, bookmakers):
             st.caption("와이즈토토 스샷 AI로 한 번에 모으거나, 아래 수동 입력으로 대기열에 담아둡니다.")
 
             overseas_bms = [b for b in bookmakers if b != "배트맨"]
-            # 현재 체크된 해외 업체 상태 반영 (기본 전체 선택)
             current_selected_overseas = [obm for obm in overseas_bms if st.session_state.get(f"chk_{obm}", True)]
 
-            # 📸 와이즈토토 스샷 AI 일괄 등록 박스
             render_wisetoto_queue_ai_box(ac_teams, overseas_bms, current_selected_overseas)
 
             with st.container(border=True):
@@ -605,20 +734,30 @@ def render_tab1(spreadsheet_id, bookmakers):
                 st.markdown("##### 🏢 해외 배당 입력")
                 q_odds_inputs = {"배트맨": cur_match["batman_odds"]}
                 target_bms = cur_match["target_bms"]
+
                 if target_bms:
+                    q_odds_key_fn = lambda bm: (f"q_{cur_idx}_{bm}_h", f"q_{cur_idx}_{bm}_d", f"q_{cur_idx}_{bm}_a")
+                    render_overseas_odds_ai_box(
+                        f"q_{cur_idx}", spreadsheet_id, cur_match["home"], cur_match["away"], target_bms, q_odds_key_fn
+                    )
+
                     for i in range(0, len(target_bms), 2):
                         cols_obm = st.columns(2)
                         for j in range(2):
                             idx = i + j
                             if idx < len(target_bms):
                                 bm = target_bms[idx]
+                                kh, kd, ka = q_odds_key_fn(bm)
+                                st.session_state.setdefault(kh, 0.0)
+                                st.session_state.setdefault(kd, 0.0)
+                                st.session_state.setdefault(ka, 0.0)
                                 with cols_obm[j]:
                                     with st.container(border=True):
                                         st.markdown(f"**🏢 {bm.upper()}**")
                                         oh, od, oa = st.columns(3)
-                                        h_val = oh.number_input("홈", value=0.0, step=0.01, min_value=0.0, key=f"q_{cur_idx}_{bm}_h")
-                                        d_val = od.number_input("무", value=0.0, step=0.01, min_value=0.0, key=f"q_{cur_idx}_{bm}_d")
-                                        a_val = oa.number_input("원정", value=0.0, step=0.01, min_value=0.0, key=f"q_{cur_idx}_{bm}_a")
+                                        h_val = oh.number_input("홈", step=0.01, min_value=0.0, key=kh)
+                                        d_val = od.number_input("무", step=0.01, min_value=0.0, key=kd)
+                                        a_val = oa.number_input("원정", step=0.01, min_value=0.0, key=ka)
                                         q_odds_inputs[bm] = (h_val, d_val, a_val)
 
                 st.markdown("##### ⚽ 인게임 스탯 ('경기내용' 탭용)")
@@ -718,6 +857,12 @@ def render_tab1(spreadsheet_id, bookmakers):
         st.markdown("---")
         st.subheader(f"2️⃣ {len(bookmakers)}대 북메이커 최종 배당 입력 (미제공 시 0으로 설정)")
 
+        overseas_bms_single = [b for b in bookmakers if b != "배트맨"]
+        single_odds_key_fn = lambda bm: (f"t1_{bm}_h", f"t1_{bm}_d", f"t1_{bm}_a")
+        render_overseas_odds_ai_box(
+            "single", spreadsheet_id, home_team, away_team, overseas_bms_single, single_odds_key_fn
+        )
+
         odds_inputs_t1 = {}
         for i in range(0, len(bookmakers), 3):
             cols = st.columns(3)
@@ -725,13 +870,17 @@ def render_tab1(spreadsheet_id, bookmakers):
                 idx = i + j
                 if idx < len(bookmakers):
                     bm = bookmakers[idx]
+                    kh, kd, ka = single_odds_key_fn(bm)
+                    st.session_state.setdefault(kh, 0.0)
+                    st.session_state.setdefault(kd, 0.0)
+                    st.session_state.setdefault(ka, 0.0)
                     with cols[j]:
                         with st.container(border=True):
                             st.markdown(f"**🏢 [{idx+1}] {bm.upper()}**")
                             oh, od, oa = st.columns(3)
-                            h_val = oh.number_input("홈", value=0.0, step=0.01, min_value=0.0, key=f"t1_{bm}_h")
-                            d_val = od.number_input("무", value=0.0, step=0.01, min_value=0.0, key=f"t1_{bm}_d")
-                            a_val = oa.number_input("원정", value=0.0, step=0.01, min_value=0.0, key=f"t1_{bm}_a")
+                            h_val = oh.number_input("홈", step=0.01, min_value=0.0, key=kh)
+                            d_val = od.number_input("무", step=0.01, min_value=0.0, key=kd)
+                            a_val = oa.number_input("원정", step=0.01, min_value=0.0, key=ka)
                             odds_inputs_t1[bm] = (h_val, d_val, a_val)
 
         st.markdown("---")
