@@ -254,15 +254,15 @@ def render_fotmob_ai_box(key_prefix, key_map, home_hint="", away_hint=""):
 
 
 def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
-    """1단계 와이즈토토 스샷 AI 일괄 등록 + 리그별 정렬 + 팀명 시트 대조/수정"""
+    """1단계 와이즈토토 스샷 AI 일괄 등록 + 리그 필터/정렬 + 팀명 시트 대조/수정"""
     gemini_api_key = st.secrets.get("GEMINI_API_KEY", "")
     existing_teams = set(ac_teams)
 
     if "t1_wt_df" not in st.session_state:
         st.session_state.t1_wt_df = pd.DataFrame()
 
-    with st.expander("📸 [AI 자동화] 와이즈토토 스샷으로 경기 목록 일괄 등록 (리그별 정리 & 팀명 수정)", expanded=True):
-        st.caption("와이즈토토 화면 스샷을 올리면 리그별로 묶어서 표를 만들어줍니다. 팀명을 내 시트 기준으로 확인·수정한 뒤 대기열에 한 번에 추가하세요.")
+    with st.expander("📸 [AI 자동화] 와이즈토토 스샷으로 경기 목록 일괄 등록 (리그 필터 & 팀명 수정)", expanded=True):
+        st.caption("와이즈토토 화면 스샷을 올리면 리그별로 묶어서 표를 만들어줍니다. 안 쓰는 리그는 X로 제외하고 팀명 확인 후 대기열에 추가하세요.")
         c_wt1, c_wt2 = st.columns([2, 1])
         wt_files = c_wt1.file_uploader(
             "와이즈토토 스크린샷 업로드 (여러 장 가능)",
@@ -306,7 +306,8 @@ def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
                         if rows:
                             df_wt = pd.DataFrame(rows).sort_values(["리그명", "경기날짜"]).reset_index(drop=True)
                             st.session_state.t1_wt_df = df_wt
-                            st.success(f"🎉 총 {len(df_wt)}경기 추출 완료! 아래에서 팀명을 확인·수정한 뒤 대기열에 추가하세요.")
+                            st.session_state.pop("t1_wt_league_filter", None)
+                            st.success(f"🎉 총 {len(df_wt)}경기 추출 완료! 안 쓰는 리그는 아래에서 제외하고 대기열에 추가하세요.")
                             st.rerun()
                         else:
                             st.warning("이미지에서 경기를 찾지 못했습니다.")
@@ -314,77 +315,95 @@ def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
                         st.error(f"AI 분석 오류: {e}")
 
         if not st.session_state.t1_wt_df.empty:
-            st.markdown("###### ✏️ 추출된 경기 팀명 시트 기준으로 수정 (필요 시)")
-            cur_teams = sorted(
-                set(st.session_state.t1_wt_df["홈팀"].astype(str).str.strip())
-                | set(st.session_state.t1_wt_df["원정팀"].astype(str).str.strip())
-            )
-            c_r1, c_r2, c_r3 = st.columns([1.4, 1.6, 1])
-            old_tm = c_r1.selectbox("바꿀 팀명", cur_teams, key="t1_wt_old_tm")
-            new_tm_sel = c_r2.selectbox(
-                "시트 기존 팀명 선택 (또는 직접 입력)",
-                options=ac_teams,
-                index=None,
-                placeholder="시트 팀명 검색 또는 직접 입력",
-                accept_new_options=True,
-                key="t1_wt_new_tm",
-            )
-            if c_r3.button("🔄 일괄 변경", use_container_width=True, key="btn_t1_wt_rename"):
-                if new_tm_sel and str(new_tm_sel).strip():
-                    new_name = str(new_tm_sel).strip()
-                    df_fix = st.session_state.t1_wt_df.copy()
-                    df_fix["홈팀"] = df_fix["홈팀"].replace(old_tm, new_name)
-                    df_fix["원정팀"] = df_fix["원정팀"].replace(old_tm, new_name)
-                    df_fix["팀명체크"] = [
-                        check_team_status(r["홈팀"], r["원정팀"], existing_teams)
-                        for _, r in df_fix.iterrows()
-                    ]
-                    st.session_state.t1_wt_df = df_fix
-                    st.success(f"✅ `{old_tm}` ➔ `{new_name}` 변경 완료!")
-                    st.rerun()
-
-            edited_wt = st.data_editor(
-                st.session_state.t1_wt_df,
-                use_container_width=True,
-                num_rows="dynamic",
-                key="t1_wt_editor",
+            # 🏆 안 쓰는 리그 제외 필터
+            found_leagues = sorted(st.session_state.t1_wt_df["리그명"].dropna().astype(str).unique().tolist())
+            sel_wt_leagues = st.multiselect(
+                "🏆 대기열에 넣을 리그 선택 (시트에 안 쓰는 리그는 X 눌러 제외)",
+                options=found_leagues,
+                default=found_leagues,
+                key="t1_wt_league_filter",
             )
 
-            c_b1, c_b2 = st.columns([3, 1])
-            with c_b1:
-                if st.button("➕ 체크한 경기 대기열에 일괄 추가", type="primary", use_container_width=True, key="btn_t1_wt_add_queue"):
-                    df_chk = edited_wt[edited_wt["등록"] == True]
-                    added = 0
-                    for _, r in df_chk.iterrows():
-                        h_t = str(r.get("홈팀", "")).strip()
-                        a_t = str(r.get("원정팀", "")).strip()
-                        if not h_t or not a_t:
-                            continue
-                        st.session_state.match_queue.append({
-                            "season": str(r.get("시즌", wt_season)).strip(),
-                            "league": str(r.get("리그명", "PL")).strip(),
-                            "date": str(r.get("경기날짜", "")).strip(),
-                            "home": h_t,
-                            "away": a_t,
-                            "batman_odds": (
-                                float(r.get("배트맨_홈", 0.0) or 0.0),
-                                float(r.get("배트맨_무", 0.0) or 0.0),
-                                float(r.get("배트맨_원", 0.0) or 0.0),
-                            ),
-                            "target_bms": list(selected_overseas) if selected_overseas else list(overseas_bms),
-                        })
-                        added += 1
-                    if added > 0:
-                        st.session_state.t1_wt_df = pd.DataFrame()
-                        st.success(f"🎉 {added}경기가 대기열에 일괄 등록되었습니다!")
+            df_view = (
+                st.session_state.t1_wt_df[st.session_state.t1_wt_df["리그명"].isin(sel_wt_leagues)]
+                .sort_values(["리그명", "경기날짜"])
+                .reset_index(drop=True)
+            )
+
+            if df_view.empty:
+                st.info("선택된 리그가 없습니다. 위에서 등록할 리그를 1개 이상 선택해 주세요.")
+            else:
+                st.markdown("###### ✏️ 추출된 경기 팀명 시트 기준으로 수정 (필요 시)")
+                cur_teams = sorted(
+                    set(df_view["홈팀"].astype(str).str.strip())
+                    | set(df_view["원정팀"].astype(str).str.strip())
+                )
+                c_r1, c_r2, c_r3 = st.columns([1.4, 1.6, 1])
+                old_tm = c_r1.selectbox("바꿀 팀명", cur_teams, key="t1_wt_old_tm")
+                new_tm_sel = c_r2.selectbox(
+                    "시트 기존 팀명 선택 (또는 직접 입력)",
+                    options=ac_teams,
+                    index=None,
+                    placeholder="시트 팀명 검색 또는 직접 입력",
+                    accept_new_options=True,
+                    key="t1_wt_new_tm",
+                )
+                if c_r3.button("🔄 일괄 변경", use_container_width=True, key="btn_t1_wt_rename"):
+                    if new_tm_sel and str(new_tm_sel).strip():
+                        new_name = str(new_tm_sel).strip()
+                        df_fix = st.session_state.t1_wt_df.copy()
+                        df_fix["홈팀"] = df_fix["홈팀"].replace(old_tm, new_name)
+                        df_fix["원정팀"] = df_fix["원정팀"].replace(old_tm, new_name)
+                        df_fix["팀명체크"] = [
+                            check_team_status(r["홈팀"], r["원정팀"], existing_teams)
+                            for _, r in df_fix.iterrows()
+                        ]
+                        st.session_state.t1_wt_df = df_fix
+                        st.success(f"✅ `{old_tm}` ➔ `{new_name}` 변경 완료!")
                         st.rerun()
-                    else:
-                        st.warning("대기열에 추가할 경기를 1개 이상 체크해 주세요.")
-            with c_b2:
-                if st.button("🗑️ 표 비우기", use_container_width=True, key="btn_t1_wt_clear"):
-                    st.session_state.t1_wt_df = pd.DataFrame()
-                    st.rerun()
-# ==================== PART 1 끝 (엔터 1번 후 PART 2 붙여넣기) ====================
+
+                edited_wt = st.data_editor(
+                    df_view,
+                    use_container_width=True,
+                    num_rows="dynamic",
+                    key="t1_wt_editor",
+                )
+
+                c_b1, c_b2 = st.columns([3, 1])
+                with c_b1:
+                    if st.button("➕ 체크한 경기 대기열에 일괄 추가 (리그별 순서)", type="primary", use_container_width=True, key="btn_t1_wt_add_queue"):
+                        df_chk = edited_wt[edited_wt["등록"] == True].sort_values(["리그명", "경기날짜"])
+                        added = 0
+                        for _, r in df_chk.iterrows():
+                            h_t = str(r.get("홈팀", "")).strip()
+                            a_t = str(r.get("원정팀", "")).strip()
+                            if not h_t or not a_t:
+                                continue
+                            st.session_state.match_queue.append({
+                                "season": str(r.get("시즌", wt_season)).strip(),
+                                "league": str(r.get("리그명", "PL")).strip(),
+                                "date": str(r.get("경기날짜", "")).strip(),
+                                "home": h_t,
+                                "away": a_t,
+                                "batman_odds": (
+                                    float(r.get("배트맨_홈", 0.0) or 0.0),
+                                    float(r.get("배트맨_무", 0.0) or 0.0),
+                                    float(r.get("배트맨_원", 0.0) or 0.0),
+                                ),
+                                "target_bms": list(selected_overseas) if selected_overseas else list(overseas_bms),
+                            })
+                            added += 1
+                        if added > 0:
+                            st.session_state.t1_wt_df = pd.DataFrame()
+                            st.success(f"🎉 {added}경기가 리그별 순서대로 대기열에 일괄 등록되었습니다!")
+                            st.rerun()
+                        else:
+                            st.warning("대기열에 추가할 경기를 1개 이상 체크해 주세요.")
+                with c_b2:
+                    if st.button("🗑️ 표 비우기", use_container_width=True, key="btn_t1_wt_clear"):
+                        st.session_state.t1_wt_df = pd.DataFrame()
+                        st.rerun()
+# ==================== PART 1 끝 (엔터 1번 후 PART 2 유지) ====================
 # ==================== PART 2 시작 ====================
 def render_tab1(spreadsheet_id, bookmakers):
     st.subheader("📝 경기 데이터 입력 & 저장")
