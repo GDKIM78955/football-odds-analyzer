@@ -35,19 +35,21 @@ for _path, _mod in _TAB_MODULES:
 
 # 1. 페이지 기본 설정
 st.set_page_config(
-    page_title="Football 9-Bookmakers & Stats Hub",
+    page_title="Football 11-Bookmakers & Stats Hub",
     page_icon="⚽",
     layout="wide"
 )
 
-# 요청하신 새 업체 순서 적용 (1번, 2번, 3번 탭 모두 동일하게 이 순서로 배치됨)
+# 새 업체 순서 적용 (unibet, ladbrokes 추가 -> 총 11개사)
 BOOKMAKERS = [
     "배트맨", "10x10", "1xbet", "bwin", "stake",
-    "bet365", "william hill", "betway", "pinnacle"
+    "bet365", "william hill", "betway", "pinnacle",
+    "unibet", "ladbrokes"
 ]
 OVERSEAS_BOOKMAKERS = [
     "10x10", "1xbet", "bwin", "stake",
-    "bet365", "william hill", "betway", "pinnacle"
+    "bet365", "william hill", "betway", "pinnacle",
+    "unibet", "ladbrokes"
 ]
 SPREADSHEET_ID = "1-b-QusmoSnsvMhToNFe1B1IK7dJUKjjANs89y5ZekAQ"
 
@@ -87,7 +89,7 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-st.markdown("<h2 style='text-align: center; margin-bottom: 25px;'>⚽ 축구 9대 배당 업체 & 경기 세부 스탯 통합 분석 허브</h2>", unsafe_allow_html=True)
+st.markdown("<h2 style='text-align: center; margin-bottom: 25px;'>⚽ 축구 11대 배당 업체 & 경기 세부 스탯 통합 분석 허브</h2>", unsafe_allow_html=True)
 
 # 사이드바 설정
 with st.sidebar:
@@ -107,7 +109,7 @@ with st.sidebar:
 tab_input, tab_scanner, tab_analysis, tab_team_stats, tab_h2h, tab_top20, tab_scouting, tab_admin = st.tabs([
     "📝 경기 데이터 입력 & 저장",
     "📡 라운드 경기 자동 스캐너 & 추천픽",
-    "📊 9개사 동일 배당 분석",
+    "📊 11개사 동일 배당 분석",
     "📈 팀별 세부내용 평균계산기",
     "⚔️ 홈 vs 원정 맞대결 종합분석",
     "🏆 당일 최우선 TOP 20 픽",
