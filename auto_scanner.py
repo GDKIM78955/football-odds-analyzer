@@ -239,7 +239,7 @@ def fetch_odds_api_multi(api_key, selected_league_names, start_dt, end_dt, seaso
 
 
 def _encode_image_fast(uploaded_file):
-    """이미지를 가로 최대 1280px JPEG로 압축해 base64 인코딩 (속도 3~5배 향상)"""
+    """이미지를 가로 최대 1280px JPEG로 압축해 base64 인코딩"""
     img = Image.open(uploaded_file)
     if img.mode in ("RGBA", "P"):
         img = img.convert("RGB")
@@ -252,8 +252,40 @@ def _encode_image_fast(uploaded_file):
     return base64.b64encode(buf.getvalue()).decode("utf-8")
 
 
+@st.cache_data(ttl=600, show_spinner=False)
+def _get_available_gemini_models(gemini_api_key):
+    """현재 API 키에서 실제 호출 가능한 최신 Gemini 모델 목록을 REST로 빠르게 조회"""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={gemini_api_key}"
+    models = []
+    try:
+        resp = requests.get(url, timeout=10)
+        if resp.status_code == 200:
+            for m in resp.json().get("models", []):
+                name = m.get("name", "").replace("models/", "")
+                methods = m.get("supportedGenerationMethods", [])
+                if "generateContent" not in methods:
+                    continue
+                low = name.lower()
+                if "gemini" in low and not any(
+                    x in low for x in ["tts", "image", "audio", "embedding", "live", "aqa", "robotics", "computer"]
+                ):
+                    models.append(name)
+    except Exception:
+        pass
+
+    # 최신 flash 모델 우선 정렬
+    flash_models = sorted([m for m in models if "flash" in m.lower()], reverse=True)
+    other_models = sorted([m for m in models if "flash" not in m.lower()], reverse=True)
+    result = flash_models + other_models
+
+    for fb in ["gemini-flash-latest", "gemini-3-flash-preview", "gemini-3.0-flash"]:
+        if fb not in result:
+            result.append(fb)
+    return result
+
+
 def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers):
-    """Gemini REST API 직접 호출 (20초 타임아웃 강제 적용, 무한 로딩 방지)"""
+    """Gemini REST API 직접 호출 (최신 모델 자동 탐색 + 20초 타임아웃)"""
     bm_list_str = ", ".join(["배트맨"] + overseas_bookmakers)
     prompt = f"""
 너는 축구 배당표 스크린샷 분석 전문가야.
@@ -299,12 +331,11 @@ def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers
         "generationConfig": {"temperature": 0.1},
     }
 
-    # 빠르고 안정적인 모델만 순서대로 시도 (각 최대 20초 제한)
-    candidate_models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite"]
+    candidate_models = _get_available_gemini_models(gemini_api_key)
     errors = []
     raw_text = ""
 
-    for m_name in candidate_models:
+    for m_name in candidate_models[:4]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={gemini_api_key}"
         try:
             resp = requests.post(url, json=payload, timeout=20)
