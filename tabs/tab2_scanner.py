@@ -3,11 +3,13 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 from database import load_sheet_data
+from auto_scanner import render_auto_scanner, col_num_to_letter
 
-# 구글 시트 '라운드스캔' 탭의 기본 열 순서 (화면 입력 순서가 바뀌어도 시트에는 원래 열 위치에 맞춰 안전하게 저장됨)
+# 구글 시트 '라운드스캔' 탭의 기본 열 순서 (unibet, ladbrokes 추가 -> 10개사)
 DEFAULT_SCAN_SHEET_OBMS = [
     "10x10", "1xbet", "betway", "bwin",
-    "william hill", "bet365", "pinnacle", "stake"
+    "william hill", "bet365", "pinnacle", "stake",
+    "unibet", "ladbrokes"
 ]
 
 # 0.5 단위 클릭 선택 옵션 (-0.5 ~ -5.0 -> 0.0 -> +0.5 ~ +5.0 순서 고정)
@@ -128,28 +130,47 @@ def parse_ou_line(raw_val, default_val=2.5):
 
 
 def build_scan_row_by_sheet_headers(header_row, base_info_list, odds_dict, fallback_obms, hc_str="-1.0", ou_val=2.5):
-    row = list(base_info_list)
-    # 시트 1행 헤더가 존재하면 헤더의 업체 순서에 맞춰 정확히 매핑
-    if header_row and len(header_row) >= 32:
-        detected_obms = []
-        for col_idx in range(8, 32, 3):
-            h_name = str(header_row[col_idx]).strip().lower()
-            matched_bm = next((b for b in fallback_obms if b.lower() in h_name), None)
-            if matched_bm:
-                detected_obms.append(matched_bm)
-        order_to_use = detected_obms if len(detected_obms) == len(fallback_obms) else DEFAULT_SCAN_SHEET_OBMS
-    else:
-        order_to_use = DEFAULT_SCAN_SHEET_OBMS
-
-    for obm in order_to_use:
-        oh, od, oa = odds_dict.get(obm, (0.0, 0.0, 0.0))
-        c_oh = oh if oh > 0 else ""
-        c_od = od if od > 0 else ""
-        c_oa = oa if oa > 0 else ""
-        row.extend([c_oh, c_od, c_oa])
-
-    # AG열(핸디캡기준), AH열(언오버기준) 추가 (앞에 '를 붙여 구글 시트 수식 에러 방지)
+    """시트 1행 헤더 이름에 맞춰 안전하게 행을 조립 (업체 수 증가에도 자동 대응)"""
     hc_safe = f"'{hc_str}" if str(hc_str).strip() else ""
+    if header_row and len(header_row) >= 10:
+        base_map = {
+            "시즌": base_info_list[0],
+            "리그명": base_info_list[1],
+            "경기날짜": base_info_list[2],
+            "홈팀": base_info_list[3],
+            "원정팀": base_info_list[4],
+            "배트맨_홈": base_info_list[5],
+            "배트맨_무": base_info_list[6],
+            "배트맨_원": base_info_list[7],
+            "핸디캡기준": hc_safe,
+            "언오버기준": ou_val,
+        }
+        out_row = []
+        for h in header_row:
+            h_clean = str(h).strip()
+            if h_clean in base_map:
+                out_row.append(base_map[h_clean])
+            else:
+                matched_val = ""
+                for obm in fallback_obms:
+                    oh, od, oa = odds_dict.get(obm, (0.0, 0.0, 0.0))
+                    if h_clean.lower() == f"{obm.lower()}_홈":
+                        matched_val = oh if oh > 0 else ""
+                        break
+                    elif h_clean.lower() == f"{obm.lower()}_무":
+                        matched_val = od if od > 0 else ""
+                        break
+                    elif h_clean.lower() == f"{obm.lower()}_원":
+                        matched_val = oa if oa > 0 else ""
+                        break
+                out_row.append(matched_val)
+        return out_row
+
+    # 헤더가 비어있을 때의 기본 폴백
+    row = list(base_info_list)
+    for obm in DEFAULT_SCAN_SHEET_OBMS:
+        oh, od, oa = odds_dict.get(obm, (0.0, 0.0, 0.0))
+        row.extend([oh if oh > 0 else "", od if od > 0 else "", oa if oa > 0 else ""])
     row.extend([hc_safe, ou_val])
     return row
 
@@ -208,7 +229,7 @@ def get_preprocessed_bm_db_v3(bm_name, spreadsheet_id):
 
 def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
     st.subheader("📡 라운드 경기 배당 자동 스캐너 & 추천픽 레이더")
-    st.caption("와이즈토토로 배트맨 경기(배당 + 핸디캡/언오버 기준점)를 연속으로 담아두고 해외 배당을 차례대로 채워 '라운드스캔' 시트에 저장 및 분석합니다. (시즌·리그·팀명 자동완성 지원)")
+    st.caption("API(해외 7개사) + AI 스크린샷으로 배당을 빠르게 모아 검토 후 '라운드스캔' 시트에 저장 및 분석합니다.")
 
     ac_seasons, ac_leagues, ac_teams = get_scan_autocomplete_options(spreadsheet_id)
 
@@ -226,12 +247,19 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
 
     scan_input_mode = st.radio(
         "스캔 경기 입력 방식",
-        ["🚀 [2단계 분할 입력] 와이즈토토 먼저 모아서 ➔ 해외 배당 순차 입력 (추천 ⭐)", "⚡ [1경기 직접 등록 및 기존 배당/기준점 수정]"],
+        [
+            "🤖 [자동화] API(7개사) + 스샷 AI ➔ 검토표 일괄 저장 (신규 ⭐)",
+            "🚀 [2단계 분할 입력] 와이즈토토 먼저 모아서 ➔ 해외 배당 순차 입력",
+            "⚡ [1경기 직접 등록 및 기존 배당/기준점 수정]"
+        ],
         horizontal=True,
         key="scan_input_mode_radio"
     )
 
-    if "2단계 분할 입력" in scan_input_mode:
+    if "자동화" in scan_input_mode:
+        render_auto_scanner(spreadsheet_id, overseas_bookmakers)
+
+    elif "2단계 분할 입력" in scan_input_mode:
         c_sc_step1, c_sc_step2 = st.columns([1, 1], gap="large")
 
         with c_sc_step1:
@@ -423,7 +451,8 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                                             break
 
                             if target_row_idx:
-                                ws_scan.update(f"A{target_row_idx}:AH{target_row_idx}", [new_scan_row], value_input_option="USER_ENTERED")
+                                end_col = col_num_to_letter(len(new_scan_row))
+                                ws_scan.update(f"A{target_row_idx}:{end_col}{target_row_idx}", [new_scan_row], value_input_option="USER_ENTERED")
                             else:
                                 ws_scan.append_row(new_scan_row, value_input_option="USER_ENTERED", table_range="A1")
 
@@ -573,7 +602,8 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                                                 break
 
                                 if target_row_idx:
-                                    ws_scan.update(f"A{target_row_idx}:AH{target_row_idx}", [new_scan_row], value_input_option="USER_ENTERED")
+                                    end_col = col_num_to_letter(len(new_scan_row))
+                                    ws_scan.update(f"A{target_row_idx}:{end_col}{target_row_idx}", [new_scan_row], value_input_option="USER_ENTERED")
                                     import time
                                     time.sleep(0.3)
                                     st.cache_data.clear()
@@ -617,9 +647,10 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
     df_h2h_all_db = load_sheet_data(stats_sheet_name, spreadsheet_id)
 
     if df_scan_raw.empty:
-        st.warning(f"⚠️ `{scanner_sheet_name}` 시트에 스캔할 경기 데이터가 없습니다. 위의 [2단계 분할 입력] 또는 [1경기 직접 등록]을 통해 경기를 등록해 주세요.")
+        st.warning(f"⚠️ `{scanner_sheet_name}` 시트에 스캔할 경기 데이터가 없습니다. 위의 [자동화], [2단계 분할 입력] 또는 [1경기 직접 등록]을 통해 경기를 등록해 주세요.")
     else:
-        ALL_CRITERIA_OPTIONS = ["배트맨"] + overseas_bookmakers + ["🌟 해외 8개사 종합평균"]
+        AVG_LABEL = f"🌟 해외 {len(overseas_bookmakers)}개사 종합평균"
+        ALL_CRITERIA_OPTIONS = ["배트맨"] + overseas_bookmakers + [AVG_LABEL]
 
         cached_dbs = {}
         for bm in bookmakers:
@@ -712,10 +743,10 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                     for obm in overseas_bookmakers:
                         dets = get_matched_details_in_db(cached_dbs.get(obm), avg_oh, avg_od, avg_oa)
                         if dets:
-                            matching_counts_summary["🌟 해외 8개사 종합평균"] += len(dets)
+                            matching_counts_summary[AVG_LABEL] += len(dets)
                             for d in dets:
                                 d["대상경기"] = match_name_str
-                                detailed_match_records["🌟 해외 8개사 종합평균"].append(d)
+                                detailed_match_records[AVG_LABEL].append(d)
 
         st.markdown("#### 📊 이번 라운드 경기들의 업체별 과거 동일배당 매칭 데이터 현황")
 
@@ -806,7 +837,7 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
                     crit_h, crit_d, crit_a = all_bms_odds.get(criteria_name, (0.0, 0.0, 0.0))
                     if crit_h >= 1.01 and crit_d >= 1.01 and crit_a >= 1.01:
                         match_cnt, hw, dr, aw, ou_cnt, ov_cnt, un_cnt = count_matched_in_db(cached_dbs.get(criteria_name), crit_h, crit_d, crit_a, ou_line=row_ou_line)
-                elif criteria_name == "🌟 해외 8개사 종합평균":
+                elif criteria_name == AVG_LABEL:
                     crit_h, crit_d, crit_a = avg_oh, avg_od, avg_oa
                     if avg_oh >= 1.01 and avg_od >= 1.01 and avg_oa >= 1.01:
                         for obm in overseas_bookmakers:
