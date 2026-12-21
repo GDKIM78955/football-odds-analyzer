@@ -10,17 +10,17 @@ from datetime import datetime, timedelta, date
 from PIL import Image
 from database import get_gspread_client, load_sheet_data, clear_sheet_cache
 
-# The Odds API 지원 주요 축구 리그 목록 (화면 표시명: (API 키, 시트 리그명))
+# 사용 중인 9개 리그 전용 목록 (화면 표시명: (API 키, 시트 리그명))
 ODDS_API_LEAGUES = {
-    "🏴󠁧󠁢󠁥󠁮󠁧󠁿 프리미어리그 (PL)": ("soccer_epl", "PL"),
-    "🇪🇸 라리가 (라리가)": ("soccer_spain_la_liga", "라리가"),
-    "🇮🇹 세리에A (세리에A)": ("soccer_italy_serie_a", "세리에A"),
-    "🇩🇪 분데스리가 (분데스리가)": ("soccer_germany_bundesliga", "분데스리가"),
-    "🇫🇷 리그1 (리그1)": ("soccer_france_ligue_one", "리그1"),
+    "🏴󠁧󠁢󠁥󠁮󠁧󠁿 잉글랜드 1부 (PL)": ("soccer_epl", "PL"),
+    "🏴󠁧󠁢󠁥󠁮󠁧󠁿 잉글랜드 2부 (챔피언십)": ("soccer_efl_champ", "챔피언십"),
+    "🇪🇸 스페인 1부 (라리가)": ("soccer_spain_la_liga", "라리가"),
+    "🇩🇪 독일 1부 (분데스리가)": ("soccer_germany_bundesliga", "분데스리가"),
+    "🇮🇹 이탈리아 1부 (세리에A)": ("soccer_italy_serie_a", "세리에A"),
+    "🇳🇱 네덜란드 1부 (에레디비시)": ("soccer_netherlands_eredivisie", "에레디비시"),
     "🏆 챔피언스리그 (UCL)": ("soccer_uefa_champs_league", "UCL"),
     "🏆 유로파리그 (UEL)": ("soccer_uefa_europa_league", "UEL"),
-    "🇳🇱 에레디비시 (에레디비시)": ("soccer_netherlands_eredivisie", "에레디비시"),
-    "🇰🇷 K리그1 (K리그1)": ("soccer_korea_kleague1", "K리그1"),
+    "🏆 컨퍼런스리그 (UECL)": ("soccer_uefa_europa_conference_league", "UECL"),
 }
 
 # The Odds API 북메이커 키 -> 구글 시트 업체명 매핑 (7개사)
@@ -78,13 +78,9 @@ TEAM_EN_TO_KR = {
     "FC St. Pauli": "장크트파울리", "VfB Stuttgart": "슈투트가르트", "Stuttgart": "슈투트가르트",
     "Union Berlin": "우니온베를린", "VfL Bochum": "보훔", "VfL Wolfsburg": "볼프스부르크",
     "Wolfsburg": "볼프스부르크", "Werder Bremen": "베르더브레멘",
-    # 리그1
-    "Angers": "앙제", "Auxerre": "오세르", "Brest": "브레스트",
-    "Le Havre": "르아브르", "Lens": "랑스", "Lille": "릴",
-    "Lyon": "리옹", "Marseille": "마르세유", "AS Monaco": "모나코", "Monaco": "모나코",
-    "Montpellier": "몽펠리에", "Nantes": "낭트", "Nice": "니스",
-    "Paris Saint Germain": "PSG", "Reims": "랭스", "Rennes": "렌",
-    "Saint-Etienne": "생테티엔", "Strasbourg": "스트라스부르", "Toulouse": "툴루즈",
+    # 에레디비시
+    "Ajax": "아약스", "PSV Eindhoven": "PSV", "Feyenoord": "페예노르트",
+    "AZ Alkmaar": "AZ알크마르", "FC Twente": "트벤테", "FC Utrecht": "위트레흐트",
 }
 
 
@@ -273,7 +269,6 @@ def _get_available_gemini_models(gemini_api_key):
     except Exception:
         pass
 
-    # 최신 flash 모델 우선 정렬
     flash_models = sorted([m for m in models if "flash" in m.lower()], reverse=True)
     other_models = sorted([m for m in models if "flash" not in m.lower()], reverse=True)
     result = flash_models + other_models
@@ -304,7 +299,7 @@ def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers
 반드시 아래 JSON 배열 형식으로만 응답해 (설명 없이 순수 JSON만):
 [
   {{
-    "league": "리그명 (예: PL, 라리가, 세리에A 등)",
+    "league": "리그명 (예: PL, 챔피언십, 라리가, 분데스리가, 세리에A, 에레디비시, UCL, UEL, UECL 등)",
     "date": "YY.MM.DD (예: 26.12.22, 연도가 안 보이면 26으로)",
     "home": "홈팀명 (한글)",
     "away": "원정팀명 (한글)",
@@ -432,13 +427,13 @@ def render_auto_scanner(spreadsheet_id, overseas_bookmakers):
     # 1) The Odds API 다중 리그 + 날짜 필터 수집
     with c_api:
         with st.container(border=True):
-            st.markdown("##### 1️⃣ The Odds API 해외 7개사 일괄 수집 (다중 리그 · 날짜 컷)")
+            st.markdown("##### 1️⃣ The Odds API 해외 7개사 일괄 수집 (9개 리그 · 날짜 컷)")
             st.caption("원하는 리그를 여러 개 고르고 날짜 범위를 지정하면 한글 팀명으로 자동 변환해 불러옵니다.")
 
             sel_leagues = st.multiselect(
                 "수집할 리그 선택 (복수 선택 가능)",
                 list(ODDS_API_LEAGUES.keys()),
-                default=["🏴󠁧󠁢󠁥󠁮󠁧󠁿 프리미어리그 (PL)", "🇪🇸 라리가 (라리가)"],
+                default=["🏴󠁧󠁢󠁥󠁮󠁧󠁿 잉글랜드 1부 (PL)", "🇪🇸 스페인 1부 (라리가)"],
                 key="auto_api_leagues_multi",
             )
             c_d1, c_d2, c_d3 = st.columns([1.2, 1.2, 0.8])
@@ -466,11 +461,11 @@ def render_auto_scanner(spreadsheet_id, overseas_bookmakers):
                         st.session_state.auto_scan_df = df_new
                         st.success(f"✅ {len(df_new)}경기 불러오기 완료! (남은 무료 API 횟수: {rem}회)")
 
-    # 2) AI 스크린샷 업로드 (와이즈토토 + 미지원 3개사 자동 매칭)
+    # 2) AI 스크린샷 업로드 (API 배당 우선 · 빈칸만 채우기 적용)
     with c_ai:
         with st.container(border=True):
-            st.markdown("##### 2️⃣ 스샷 AI 자동 입력 (와이즈토토 + Bet365/Stake/10x10)")
-            st.caption("와이즈토토 목록 스샷을 올리면 아래 검토표의 해당 경기를 찾아 배트맨 배당·핸디·언오버를 자동 채워줍니다.")
+            st.markdown("##### 2️⃣ 스샷 AI 자동 입력 (API 우선 · 빈칸만 채우기)")
+            st.caption("이미 API로 채워진 해외 업체는 그대로 유지하고, 배트맨·Bet365·Stake·10x10 등 빈칸만 채워줍니다.")
 
             df_cur = st.session_state.auto_scan_df
             target_options = ["🔄 자동 매칭 (팀명으로 기존 표에 빈칸 채우기 / 없으면 신규 추가)"]
@@ -497,18 +492,24 @@ def render_auto_scanner(spreadsheet_id, overseas_bookmakers):
                             extracted = extract_odds_from_images(gemini_api_key, up_files, overseas_bookmakers)
                             df_work = st.session_state.auto_scan_df.copy()
 
+                            def _fill_row_api_first(df_t, r_i, item):
+                                for bm_name, vals in item.get("odds", {}).items():
+                                    if isinstance(vals, list) and len(vals) == 3 and f"{bm_name}_홈" in df_t.columns:
+                                        cur_h = float(df_t.at[r_i, f"{bm_name}_홈"] or 0.0)
+                                        # 배트맨은 항상 반영, 해외 업체는 비어 있을 때만(API 우선) 반영
+                                        if bm_name == "배트맨" or cur_h <= 0.0:
+                                            df_t.at[r_i, f"{bm_name}_홈"] = float(vals[0])
+                                            df_t.at[r_i, f"{bm_name}_무"] = float(vals[1])
+                                            df_t.at[r_i, f"{bm_name}_원"] = float(vals[2])
+                                if item.get("handicap"):
+                                    df_t.at[r_i, "핸디캡기준"] = str(item["handicap"])
+                                if item.get("ou"):
+                                    df_t.at[r_i, "언오버기준"] = float(item["ou"])
+
                             if sel_target.startswith("#") and not df_work.empty:
                                 target_idx = int(sel_target.split(" ")[0].replace("#", "")) - 1
                                 for item in extracted:
-                                    for bm_name, vals in item.get("odds", {}).items():
-                                        if isinstance(vals, list) and len(vals) == 3 and f"{bm_name}_홈" in df_work.columns:
-                                            df_work.at[target_idx, f"{bm_name}_홈"] = float(vals[0])
-                                            df_work.at[target_idx, f"{bm_name}_무"] = float(vals[1])
-                                            df_work.at[target_idx, f"{bm_name}_원"] = float(vals[2])
-                                    if item.get("handicap"):
-                                        df_work.at[target_idx, "핸디캡기준"] = str(item["handicap"])
-                                    if item.get("ou"):
-                                        df_work.at[target_idx, "언오버기준"] = float(item["ou"])
+                                    _fill_row_api_first(df_work, target_idx, item)
                             else:
                                 new_rows = []
                                 for item in extracted:
@@ -524,15 +525,7 @@ def render_auto_scanner(spreadsheet_id, overseas_bookmakers):
                                                 break
 
                                     if found_idx is not None:
-                                        for bm_name, vals in item.get("odds", {}).items():
-                                            if isinstance(vals, list) and len(vals) == 3 and f"{bm_name}_홈" in df_work.columns:
-                                                df_work.at[found_idx, f"{bm_name}_홈"] = float(vals[0])
-                                                df_work.at[found_idx, f"{bm_name}_무"] = float(vals[1])
-                                                df_work.at[found_idx, f"{bm_name}_원"] = float(vals[2])
-                                        if item.get("handicap"):
-                                            df_work.at[found_idx, "핸디캡기준"] = str(item["handicap"])
-                                        if item.get("ou"):
-                                            df_work.at[found_idx, "언오버기준"] = float(item["ou"])
+                                        _fill_row_api_first(df_work, found_idx, item)
                                     else:
                                         lg_raw = str(item.get("league", "")).strip()
                                         if lg_raw.upper() == "EPL":
