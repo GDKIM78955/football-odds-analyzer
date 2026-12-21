@@ -1,6 +1,11 @@
+import json
+import re
+import time
+import requests
 import streamlit as st
 import pandas as pd
 from database import save_match_data_to_sheets, load_sheet_data
+from auto_scanner import _encode_image_fast, _get_available_gemini_models
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -55,6 +60,189 @@ def autocomplete_input(container, label, options, default_val="", key=None, plac
     except TypeError:
         val = container.text_input(label, value=default_val, placeholder=placeholder, key=key)
         return str(val).strip()
+
+
+def _parse_int(val):
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        return max(0, int(round(val)))
+    m = re.search(r"\d+", str(val))
+    return max(0, int(m.group(0))) if m else None
+
+
+def _parse_float(val, is_percent=False):
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        res = float(val)
+    else:
+        s = str(val).strip()
+        if is_percent:
+            mp = re.search(r"(\d+(?:\.\d+)?)\s*%", s)
+            if mp:
+                res = float(mp.group(1))
+            else:
+                m = re.search(r"\d+(?:\.\d+)?", s)
+                if not m:
+                    return None
+                res = float(m.group(0))
+        else:
+            m = re.search(r"\d+(?:\.\d+)?", s)
+            if not m:
+                return None
+            res = float(m.group(0))
+    if is_percent:
+        return round(min(100.0, max(0.0, res)), 1)
+    return round(max(0.0, res), 2)
+
+
+def extract_fotmob_stats_from_images(gemini_api_key, uploaded_files, home_hint="", away_hint=""):
+    """FotMob 경기 스탯/스코어/라인업 스샷에서 인게임 스탯 JSON 추출"""
+    hint_line = ""
+    if home_hint or away_hint:
+        hint_line = f"- 참고 경기 정보: 홈팀='{home_hint}', 원정팀='{away_hint}' (영문/약칭으로 표시되어 있어도 이 기준으로 홈/원정을 맞춰줘.)\n"
+
+    prompt = f"""
+너는 풋몹(FotMob) 축구 경기 통계 스크린샷 분석 전문가야.
+첨부된 이미지(경기 스코어/타임라인, 라인업 포메이션, 통계 탭 등 1장 이상)에서 아래 항목을 추출해 JSON 객체 1개로만 응답해줘.
+
+[추출 규칙]
+{hint_line}- 기본적으로 왼쪽 숫자가 home(홈팀), 오른쪽 숫자가 away(원정팀)야.
+- 전/후반 득점: 전반 종료 스코어(HT)와 최종 스코어(FT)가 보이면 전반 득점은 HT 그대로, 후반 득점은 (FT - HT)로 계산해. 득점 시간 목록만 보이면 45분 이하(45+ 포함)는 전반, 46분 이후(90+ 포함)는 후반으로 계산해.
+- 포메이션(전술): "4-2-3-1", "4-3-3" 같은 형식 문자열로 추출해.
+- 패스 성공률(Accurate passes): "412 (86%)"처럼 횟수와 퍼센트가 같이 적혀 있으면 퍼센트 숫자(86.0)만 넣어줘.
+- 점유율(Ball possession): % 기호 뺀 숫자(예: 58.0)만 넣어줘.
+- 기대 득점(xG / Expected goals): 소수점 숫자(예: 1.84) 그대로 넣어줘.
+- 경고(Yellow cards)와 퇴장(Red cards): 해당 행이 화면에 보이고 값이 0이면 0으로 넣어줘.
+- 이미지에 보이지 않는 항목은 반드시 null로 두고, 절대 추측해서 채우지 마.
+
+반드시 아래 JSON 객체 형식으로만 응답해 (설명 없이 순수 JSON만):
+{{
+  "home_1h": null, "home_2h": null, "away_1h": null, "away_2h": null,
+  "home_tac": null, "away_tac": null,
+  "home_shots": null, "away_shots": null,
+  "home_sot": null, "away_sot": null,
+  "home_poss": null, "away_poss": null,
+  "home_pass": null, "away_pass": null,
+  "home_yc": null, "away_yc": null,
+  "home_rc": null, "away_rc": null,
+  "home_xg": null, "away_xg": null
+}}
+"""
+    parts = [{"text": prompt}]
+    for f in uploaded_files:
+        parts.append({
+            "inline_data": {
+                "mime_type": "image/jpeg",
+                "data": _encode_image_fast(f),
+            }
+        })
+
+    payload = {
+        "contents": [{"parts": parts}],
+        "generationConfig": {"temperature": 0.0},
+    }
+
+    candidate_models = _get_available_gemini_models(gemini_api_key)
+    errors = []
+    raw_text = ""
+
+    for m_name in candidate_models[:4]:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={gemini_api_key}"
+        try:
+            resp = requests.post(url, json=payload, timeout=20)
+            if resp.status_code == 200:
+                data = resp.json()
+                raw_text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                break
+            errors.append(f"[{m_name}] HTTP {resp.status_code}: {resp.text[:150]}")
+        except Exception as e:
+            errors.append(f"[{m_name}] {e}")
+
+    if not raw_text:
+        raise RuntimeError(" / ".join(errors))
+
+    match = re.search(r"\{.*\}", raw_text, re.DOTALL)
+    if not match:
+        raise ValueError("AI 응답에서 JSON 데이터를 찾지 못했습니다.")
+    return json.loads(match.group(0))
+
+
+def apply_fotmob_stats_to_state(stats_json, key_map):
+    """추출된 스탯 중 null이 아닌 항목만 해당 위젯 세션 상태에 반영"""
+    int_fields = {
+        "home_1h", "home_2h", "away_1h", "away_2h",
+        "home_shots", "away_shots", "home_sot", "away_sot",
+        "home_yc", "away_yc", "home_rc", "away_rc",
+    }
+    pct_fields = {"home_poss", "away_poss", "home_pass", "away_pass"}
+    flt_fields = {"home_xg", "away_xg"}
+    str_fields = {"home_tac", "away_tac"}
+
+    filled = 0
+    for field, target_key in key_map.items():
+        if field not in stats_json:
+            continue
+        raw = stats_json.get(field)
+        if field in int_fields:
+            parsed = _parse_int(raw)
+            if parsed is not None:
+                st.session_state[target_key] = parsed
+                filled += 1
+        elif field in pct_fields:
+            parsed = _parse_float(raw, is_percent=True)
+            if parsed is not None:
+                st.session_state[target_key] = parsed
+                filled += 1
+        elif field in flt_fields:
+            parsed = _parse_float(raw, is_percent=False)
+            if parsed is not None:
+                st.session_state[target_key] = parsed
+                filled += 1
+        elif field in str_fields:
+            if raw is not None:
+                s = str(raw).strip()
+                if s and s.lower() not in ("null", "none"):
+                    st.session_state[target_key] = s
+                    filled += 1
+    return filled
+
+
+def render_fotmob_ai_box(key_prefix, key_map, home_hint="", away_hint=""):
+    """스탯 입력칸 바로 위에 배치되는 풋몹 스샷 AI 자동 입력 박스"""
+    gemini_api_key = st.secrets.get("GEMINI_API_KEY", "")
+    msg_key = f"{key_prefix}_fotmob_msg"
+
+    with st.container(border=True):
+        st.markdown("**📸 풋몹(FotMob) 스샷 AI 자동 입력**")
+        st.caption("스코어/라인업/세부 스탯 스샷을 1~3장 올리면 보이는 항목만 자동으로 채워줍니다. (안 보이는 항목은 기존 값 유지)")
+        up_files = st.file_uploader(
+            "풋몹 스크린샷 업로드 (여러 장 가능)",
+            type=["png", "jpg", "jpeg", "webp"],
+            accept_multiple_files=True,
+            key=f"{key_prefix}_fotmob_uploader",
+        )
+        if st.button("🤖 스샷에서 스탯 읽어서 아래 칸 자동 채우기", use_container_width=True, key=f"{key_prefix}_btn_fotmob_ai"):
+            if not gemini_api_key:
+                st.error("Secrets에 `GEMINI_API_KEY`가 등록되어 있지 않습니다.")
+            elif not up_files:
+                st.warning("먼저 풋몹 스크린샷 이미지를 올려주세요.")
+            else:
+                with st.spinner("Gemini AI가 풋몹 스샷에서 스탯을 읽고 있습니다..."):
+                    try:
+                        stats_json = extract_fotmob_stats_from_images(gemini_api_key, up_files, home_hint, away_hint)
+                        filled = apply_fotmob_stats_to_state(stats_json, key_map)
+                        if filled > 0:
+                            st.session_state[msg_key] = f"✅ 풋몹 스탯 {filled}개 항목 자동 입력 완료! 아래 숫자를 확인한 뒤 저장하세요."
+                            st.rerun()
+                        else:
+                            st.warning("이미지에서 읽을 수 있는 스탯 항목을 찾지 못했습니다. 숫자가 선명하게 보이도록 다시 캡처해 주세요.")
+                    except Exception as e:
+                        st.error(f"AI 분석 오류: {e}")
+
+        if msg_key in st.session_state:
+            st.success(st.session_state.pop(msg_key))
 
 
 def render_tab1(spreadsheet_id, bookmakers):
@@ -210,37 +398,63 @@ def render_tab1(spreadsheet_id, bookmakers):
                                         a_val = oa.number_input("원정", value=0.0, step=0.01, min_value=0.0, key=f"q_{cur_idx}_{bm}_a")
                                         q_odds_inputs[bm] = (h_val, d_val, a_val)
 
-                st.markdown("##### ⚽ 인게임 스탯 (10번 경기내용 탭용)")
+                st.markdown("##### ⚽ 인게임 스탯 ('경기내용' 탭용)")
+                q_key_map = {
+                    "home_1h": f"q_{cur_idx}_home_1h", "home_2h": f"q_{cur_idx}_home_2h",
+                    "away_1h": f"q_{cur_idx}_away_1h", "away_2h": f"q_{cur_idx}_away_2h",
+                    "home_tac": f"q_{cur_idx}_home_tac", "away_tac": f"q_{cur_idx}_away_tac",
+                    "home_shots": f"q_{cur_idx}_home_shots", "away_shots": f"q_{cur_idx}_away_shots",
+                    "home_sot": f"q_{cur_idx}_home_sot", "away_sot": f"q_{cur_idx}_away_sot",
+                    "home_poss": f"q_{cur_idx}_home_poss", "away_poss": f"q_{cur_idx}_away_poss",
+                    "home_pass": f"q_{cur_idx}_home_pass", "away_pass": f"q_{cur_idx}_away_pass",
+                    "home_yc": f"q_{cur_idx}_home_yc", "away_yc": f"q_{cur_idx}_away_yc",
+                    "home_rc": f"q_{cur_idx}_home_rc", "away_rc": f"q_{cur_idx}_away_rc",
+                    "home_xg": f"q_{cur_idx}_home_xg", "away_xg": f"q_{cur_idx}_away_xg",
+                }
+                render_fotmob_ai_box(f"q_{cur_idx}", q_key_map, cur_match["home"], cur_match["away"])
+
+                # 위젯 기본값 초기화 (AI 자동 입력값과 충돌 방지)
+                q_defaults = {
+                    "home_1h": 0, "home_2h": 0, "away_1h": 0, "away_2h": 0,
+                    "home_tac": "4-2-3-1", "away_tac": "4-3-3",
+                    "home_shots": 0, "away_shots": 0, "home_sot": 0, "away_sot": 0,
+                    "home_poss": 50.0, "away_poss": 50.0, "home_pass": 80.0, "away_pass": 80.0,
+                    "home_yc": 0, "away_yc": 0, "home_rc": 0, "away_rc": 0,
+                    "home_xg": 0.0, "away_xg": 0.0,
+                }
+                for f_name, d_val in q_defaults.items():
+                    st.session_state.setdefault(q_key_map[f_name], d_val)
+
                 with st.expander("⚽ 득점 & 포메이션 & 세부 스탯", expanded=True):
                     c_g1, c_g2, c_g3, c_g4 = st.columns(4)
-                    q_home_1h = c_g1.number_input("홈 전반 득점", min_value=0, value=0, key=f"q_{cur_idx}_home_1h")
-                    q_home_2h = c_g2.number_input("홈 후반 득점", min_value=0, value=0, key=f"q_{cur_idx}_home_2h")
-                    q_away_1h = c_g3.number_input("원정 전반 득점", min_value=0, value=0, key=f"q_{cur_idx}_away_1h")
-                    q_away_2h = c_g4.number_input("원정 후반 득점", min_value=0, value=0, key=f"q_{cur_idx}_away_2h")
+                    q_home_1h = c_g1.number_input("홈 전반 득점", min_value=0, step=1, key=q_key_map["home_1h"])
+                    q_home_2h = c_g2.number_input("홈 후반 득점", min_value=0, step=1, key=q_key_map["home_2h"])
+                    q_away_1h = c_g3.number_input("원정 전반 득점", min_value=0, step=1, key=q_key_map["away_1h"])
+                    q_away_2h = c_g4.number_input("원정 후반 득점", min_value=0, step=1, key=q_key_map["away_2h"])
 
                     c_tac1, c_tac2 = st.columns(2)
-                    q_home_tac = c_tac1.text_input("홈팀 전술(포메이션)", value="4-2-3-1", key=f"q_{cur_idx}_home_tac")
-                    q_away_tac = c_tac2.text_input("원정팀 전술(포메이션)", value="4-3-3", key=f"q_{cur_idx}_away_tac")
+                    q_home_tac = c_tac1.text_input("홈팀 전술(포메이션)", key=q_key_map["home_tac"])
+                    q_away_tac = c_tac2.text_input("원정팀 전술(포메이션)", key=q_key_map["away_tac"])
 
                     c_st1, c_st2, c_st3, c_st4 = st.columns(4)
-                    q_home_shots = c_st1.number_input("홈 슈팅", min_value=0, value=0, key=f"q_{cur_idx}_home_shots")
-                    q_away_shots = c_st2.number_input("원정 슈팅", min_value=0, value=0, key=f"q_{cur_idx}_away_shots")
-                    q_home_sot = c_st3.number_input("홈 유효슈팅", min_value=0, value=0, key=f"q_{cur_idx}_home_sot")
-                    q_away_sot = c_st4.number_input("원정 유효슈팅", min_value=0, value=0, key=f"q_{cur_idx}_away_sot")
+                    q_home_shots = c_st1.number_input("홈 슈팅", min_value=0, step=1, key=q_key_map["home_shots"])
+                    q_away_shots = c_st2.number_input("원정 슈팅", min_value=0, step=1, key=q_key_map["away_shots"])
+                    q_home_sot = c_st3.number_input("홈 유효슈팅", min_value=0, step=1, key=q_key_map["home_sot"])
+                    q_away_sot = c_st4.number_input("원정 유효슈팅", min_value=0, step=1, key=q_key_map["away_sot"])
 
                     c_ps1, c_ps2, c_ps3, c_ps4 = st.columns(4)
-                    q_home_poss = c_ps1.number_input("홈 점유율 (%)", min_value=0.0, max_value=100.0, value=50.0, step=0.1, key=f"q_{cur_idx}_home_poss")
-                    q_away_poss = c_ps2.number_input("원정 점유율 (%)", min_value=0.0, max_value=100.0, value=50.0, step=0.1, key=f"q_{cur_idx}_away_poss")
-                    q_home_pass = c_ps3.number_input("홈 패스성공률 (%)", min_value=0.0, max_value=100.0, value=80.0, step=0.1, key=f"q_{cur_idx}_home_pass")
-                    q_away_pass = c_ps4.number_input("원정 패스성공률 (%)", min_value=0.0, max_value=100.0, value=80.0, step=0.1, key=f"q_{cur_idx}_away_pass")
+                    q_home_poss = c_ps1.number_input("홈 점유율 (%)", min_value=0.0, max_value=100.0, step=0.1, key=q_key_map["home_poss"])
+                    q_away_poss = c_ps2.number_input("원정 점유율 (%)", min_value=0.0, max_value=100.0, step=0.1, key=q_key_map["away_poss"])
+                    q_home_pass = c_ps3.number_input("홈 패스성공률 (%)", min_value=0.0, max_value=100.0, step=0.1, key=q_key_map["home_pass"])
+                    q_away_pass = c_ps4.number_input("원정 패스성공률 (%)", min_value=0.0, max_value=100.0, step=0.1, key=q_key_map["away_pass"])
 
                     c_cd1, c_cd2, c_cd3, c_cd4, c_xg1, c_xg2 = st.columns(6)
-                    q_home_yc = c_cd1.number_input("홈 경고", min_value=0, value=0, key=f"q_{cur_idx}_home_yc")
-                    q_away_yc = c_cd2.number_input("원정 경고", min_value=0, value=0, key=f"q_{cur_idx}_away_yc")
-                    q_home_rc = c_cd3.number_input("홈 퇴장", min_value=0, value=0, key=f"q_{cur_idx}_home_rc")
-                    q_away_rc = c_cd4.number_input("원정 퇴장", min_value=0, value=0, key=f"q_{cur_idx}_away_rc")
-                    q_home_xg = c_xg1.number_input("홈 xG", min_value=0.0, value=0.00, step=0.01, key=f"q_{cur_idx}_home_xg")
-                    q_away_xg = c_xg2.number_input("원정 xG", min_value=0.0, value=0.00, step=0.01, key=f"q_{cur_idx}_away_xg")
+                    q_home_yc = c_cd1.number_input("홈 경고", min_value=0, step=1, key=q_key_map["home_yc"])
+                    q_away_yc = c_cd2.number_input("원정 경고", min_value=0, step=1, key=q_key_map["away_yc"])
+                    q_home_rc = c_cd3.number_input("홈 퇴장", min_value=0, step=1, key=q_key_map["home_rc"])
+                    q_away_rc = c_cd4.number_input("원정 퇴장", min_value=0, step=1, key=q_key_map["away_rc"])
+                    q_home_xg = c_xg1.number_input("홈 xG", min_value=0.0, step=0.01, key=q_key_map["home_xg"])
+                    q_away_xg = c_xg2.number_input("원정 xG", min_value=0.0, step=0.01, key=q_key_map["away_xg"])
 
                 q_stats_dict = {
                     "home_1h": q_home_1h, "home_2h": q_home_2h, "away_1h": q_away_1h, "away_2h": q_away_2h,
@@ -263,7 +477,6 @@ def render_tab1(spreadsheet_id, bookmakers):
                             st.session_state.current_queue_idx += 1
                             st.cache_data.clear()
                             st.success(f"🎉 [{cur_match['home']} vs {cur_match['away']}] 저장 완료!")
-                            import time
                             time.sleep(0.5)
                             st.rerun()
                         else:
@@ -281,7 +494,7 @@ def render_tab1(spreadsheet_id, bookmakers):
         away_team = autocomplete_input(c_t2, "원정팀", ac_teams, default_val="", key="in_away_team", placeholder="팀명 검색 또는 신규 입력 후 Enter")
 
         st.markdown("---")
-        st.subheader("2️⃣ 9대 북메이커 최종 배당 입력 (미제공 시 0으로 설정)")
+        st.subheader(f"2️⃣ {len(bookmakers)}대 북메이커 최종 배당 입력 (미제공 시 0으로 설정)")
 
         odds_inputs_t1 = {}
         for i in range(0, len(bookmakers), 3):
@@ -300,42 +513,67 @@ def render_tab1(spreadsheet_id, bookmakers):
                             odds_inputs_t1[bm] = (h_val, d_val, a_val)
 
         st.markdown("---")
-        st.subheader("3️⃣ 인게임 세부 경기내용 스탯 입력 (10번 '경기내용' 탭용)")
+        st.subheader("3️⃣ 인게임 세부 경기내용 스탯 입력 ('경기내용' 탭용)")
+
+        single_key_map = {
+            "home_1h": "in_home_1h", "home_2h": "in_home_2h",
+            "away_1h": "in_away_1h", "away_2h": "in_away_2h",
+            "home_tac": "in_home_tac", "away_tac": "in_away_tac",
+            "home_shots": "in_home_shots", "away_shots": "in_home_shots_single",
+            "home_sot": "in_home_sot", "away_sot": "in_home_sot_single",
+            "home_poss": "in_home_poss", "away_poss": "in_home_poss_single",
+            "home_pass": "in_home_pass", "away_pass": "in_home_pass_single",
+            "home_yc": "in_home_yc", "away_yc": "in_home_yc_single",
+            "home_rc": "in_home_rc", "away_rc": "in_home_rc_single",
+            "home_xg": "in_home_xg", "away_xg": "in_home_xg_single",
+        }
+        render_fotmob_ai_box("single", single_key_map, home_team, away_team)
+
+        single_defaults = {
+            "home_1h": 0, "home_2h": 0, "away_1h": 0, "away_2h": 0,
+            "home_tac": "4-2-3-1", "away_tac": "4-3-3",
+            "home_shots": 0, "away_shots": 0, "home_sot": 0, "away_sot": 0,
+            "home_poss": 50.0, "away_poss": 50.0, "home_pass": 80.0, "away_pass": 80.0,
+            "home_yc": 0, "away_yc": 0, "home_rc": 0, "away_rc": 0,
+            "home_xg": 0.0, "away_xg": 0.0,
+        }
+        for f_name, d_val in single_defaults.items():
+            st.session_state.setdefault(single_key_map[f_name], d_val)
 
         with st.expander("⚽ 전/후반 득점 및 포메이션(전술)", expanded=True):
             c_g1, c_g2, c_g3, c_g4 = st.columns(4)
-            home_1h = c_g1.number_input("홈 전반 득점", min_value=0, value=0, key="in_home_1h")
-            home_2h = c_g2.number_input("홈 후반 득점", min_value=0, value=0, key="in_home_2h")
-            away_1h = c_g3.number_input("원정 전반 득점", min_value=0, value=0, key="in_away_1h")
-            away_2h = c_g4.number_input("원정 후반 득점", min_value=0, value=0, key="in_away_2h")
+            home_1h = c_g1.number_input("홈 전반 득점", min_value=0, step=1, key=single_key_map["home_1h"])
+            home_2h = c_g2.number_input("홈 후반 득점", min_value=0, step=1, key=single_key_map["home_2h"])
+            away_1h = c_g3.number_input("원정 전반 득점", min_value=0, step=1, key=single_key_map["away_1h"])
+            away_2h = c_g4.number_input("원정 후반 득점", min_value=0, step=1, key=single_key_map["away_2h"])
 
             c_tac1, c_tac2 = st.columns(2)
-            home_tac = c_tac1.text_input("홈팀 전술(포메이션)", value="4-2-3-1", key="in_home_tac")
-            away_tac = c_tac2.text_input("원정팀 전술(포메이션)", value="4-3-3", key="in_away_tac")
+            home_tac = c_tac1.text_input("홈팀 전술(포메이션)", key=single_key_map["home_tac"])
+            away_tac = c_tac2.text_input("원정팀 전술(포메이션)", key=single_key_map["away_tac"])
 
         with st.expander("📊 슈팅 / 점유율 / 패스 / 파울 / xG 세부 스탯", expanded=True):
             c_st1, c_st2, c_st3, c_st4 = st.columns(4)
-            home_shots = c_st1.number_input("홈 슈팅", min_value=0, value=0, key="in_home_shots")
-            away_shots = c_st2.number_input("원정 슈팅", min_value=0, value=0, key="in_home_shots_single")
-            home_sot = c_st3.number_input("홈 유효슈팅", min_value=0, value=0, key="in_home_sot")
-            away_sot = c_st4.number_input("원정 유효슈팅", min_value=0, value=0, key="in_home_sot_single")
+            home_shots = c_st1.number_input("홈 슈팅", min_value=0, step=1, key=single_key_map["home_shots"])
+            away_shots = c_st2.number_input("원정 슈팅", min_value=0, step=1, key=single_key_map["away_shots"])
+            home_sot = c_st3.number_input("홈 유효슈팅", min_value=0, step=1, key=single_key_map["home_sot"])
+            away_sot = c_st4.number_input("원정 유효슈팅", min_value=0, step=1, key=single_key_map["away_sot"])
 
             c_ps1, c_ps2, c_ps3, c_ps4 = st.columns(4)
-            home_poss = c_ps1.number_input("홈 점유율 (%)", min_value=0.0, max_value=100.0, value=50.0, step=0.1, key="in_home_poss")
-            away_poss = c_ps2.number_input("원정 점유율 (%)", min_value=0.0, max_value=100.0, value=50.0, step=0.1, key="in_home_poss_single")
-            home_pass = c_ps3.number_input("홈 패스성공률 (%)", min_value=0.0, max_value=100.0, value=80.0, step=0.1, key="in_home_pass")
-            away_pass = c_ps4.number_input("원정 패스성공률 (%)", min_value=0.0, max_value=100.0, value=80.0, step=0.1, key="in_home_pass_single")
+            home_poss = c_ps1.number_input("홈 점유율 (%)", min_value=0.0, max_value=100.0, step=0.1, key=single_key_map["home_poss"])
+            away_poss = c_ps2.number_input("원정 점유율 (%)", min_value=0.0, max_value=100.0, step=0.1, key=single_key_map["away_poss"])
+            home_pass = c_ps3.number_input("홈 패스성공률 (%)", min_value=0.0, max_value=100.0, step=0.1, key=single_key_map["home_pass"])
+            away_pass = c_ps4.number_input("원정 패스성공률 (%)", min_value=0.0, max_value=100.0, step=0.1, key=single_key_map["away_pass"])
 
             c_cd1, c_cd2, c_cd3, c_cd4, c_xg1, c_xg2 = st.columns(6)
-            home_yc = c_cd1.number_input("홈 경고(옐로)", min_value=0, value=0, key="in_home_yc")
-            away_yc = c_cd2.number_input("원정 경고(옐로)", min_value=0, value=0, key="in_home_yc_single")
-            home_rc = c_cd3.number_input("홈 퇴장(레드)", min_value=0, value=0, key="in_home_rc")
-            away_rc = c_cd4.number_input("원정 퇴장(레드)", min_value=0, value=0, key="in_home_rc_single")
-            home_xg = c_xg1.number_input("홈 xG", min_value=0.0, value=0.00, step=0.01, key="in_home_xg")
-            away_xg = c_xg2.number_input("원정 xG", min_value=0.0, value=0.00, step=0.01, key="in_home_xg_single")
+            home_yc = c_cd1.number_input("홈 경고(옐로)", min_value=0, step=1, key=single_key_map["home_yc"])
+            away_yc = c_cd2.number_input("원정 경고(옐로)", min_value=0, step=1, key=single_key_map["away_yc"])
+            home_rc = c_cd3.number_input("홈 퇴장(레드)", min_value=0, step=1, key=single_key_map["home_rc"])
+            away_rc = c_cd4.number_input("원정 퇴장(레드)", min_value=0, step=1, key=single_key_map["away_rc"])
+            home_xg = c_xg1.number_input("홈 xG", min_value=0.0, step=0.01, key=single_key_map["home_xg"])
+            away_xg = c_xg2.number_input("원정 xG", min_value=0.0, step=0.01, key=single_key_map["away_xg"])
 
         st.markdown("---")
-        if st.button("💾 구글 시트 1~9번 배당 탭 & 10번 경기내용 탭 일괄 저장 실행", type="primary", use_container_width=True):
+        if st.button(f"💾 구글 시트 1~{len(bookmakers)}번 배당 탭 & 경기내용 탭 일괄 저장 실행", type="primary", use_container_width=True):
             match_info_single = {"season": season, "league": league, "date": match_date, "home": home_team, "away": away_team}
             stats_dict_single = {
                 "home_1h": home_1h, "home_2h": home_2h, "away_1h": away_1h, "away_2h": away_2h,
