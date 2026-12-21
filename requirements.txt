@@ -5,3 +5,5 @@ gspread
 oauth2client
 matplotlib
 Pillow
+requests
+google-genai
