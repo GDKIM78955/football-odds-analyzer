@@ -1,6 +1,8 @@
 import streamlit as st
 import pandas as pd
 import requests
+import base64
+import io
 import json
 import re
 import time
@@ -103,7 +105,6 @@ def get_existing_sheet_teams(spreadsheet_id):
 
 
 def translate_team(en_name, custom_map=None):
-    """영문 팀명을 한글 팀명으로 변환 (사용자 수정 사전 우선 적용)"""
     clean = str(en_name).strip()
     merged = dict(TEAM_EN_TO_KR)
     if custom_map:
@@ -117,7 +118,6 @@ def translate_team(en_name, custom_map=None):
 
 
 def check_team_status(home, away, existing_teams):
-    """홈팀/원정팀이 기존 시트 팀명과 일치하는지 표시"""
     if not existing_teams:
         return "-"
     h_ok = str(home).strip() in existing_teams
@@ -141,7 +141,6 @@ def col_num_to_letter(n):
 
 
 def fetch_odds_api_multi(api_key, selected_league_names, start_dt, end_dt, season, overseas_bookmakers, existing_teams, custom_map=None):
-    """선택한 여러 리그에서 지정 날짜 범위의 경기 및 7개사 배당 수집"""
     all_rows = []
     remaining = "?"
     errors = []
@@ -239,13 +238,22 @@ def fetch_odds_api_multi(api_key, selected_league_names, start_dt, end_dt, seaso
     return df, remaining, " / ".join(errors) if errors else None
 
 
+def _encode_image_fast(uploaded_file):
+    """이미지를 가로 최대 1280px JPEG로 압축해 base64 인코딩 (속도 3~5배 향상)"""
+    img = Image.open(uploaded_file)
+    if img.mode in ("RGBA", "P"):
+        img = img.convert("RGB")
+    max_w = 1280
+    if img.width > max_w:
+        ratio = max_w / float(img.width)
+        img = img.resize((max_w, int(img.height * ratio)), Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=85)
+    return base64.b64encode(buf.getvalue()).decode("utf-8")
+
+
 def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers):
-    """Gemini Vision으로 와이즈토토/해외배당 스샷 분석 (사용 가능한 모델 자동 탐색)"""
-    from google import genai
-
-    client = genai.Client(api_key=gemini_api_key)
-    images = [Image.open(f) for f in uploaded_files]
-
+    """Gemini REST API 직접 호출 (20초 타임아웃 강제 적용, 무한 로딩 방지)"""
     bm_list_str = ", ".join(["배트맨"] + overseas_bookmakers)
     prompt = f"""
 너는 축구 배당표 스크린샷 분석 전문가야.
@@ -276,39 +284,38 @@ def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers
   }}
 ]
 """
-    # API 키에서 실제 사용 가능한 Gemini 모델 목록 자동 조회
-    candidate_models = []
-    try:
-        for m in client.models.list():
-            m_name = getattr(m, "name", "")
-            actions = getattr(m, "supported_actions", None) or getattr(m, "supported_generation_methods", None) or []
-            if "gemini" in m_name.lower() and ("generateContent" in actions or not actions):
-                clean_name = m_name.replace("models/", "")
-                if "flash" in clean_name.lower() and "tts" not in clean_name.lower() and "image" not in clean_name.lower():
-                    candidate_models.insert(0, clean_name)
-                elif "pro" in clean_name.lower():
-                    candidate_models.append(clean_name)
-    except Exception:
-        pass
+    parts = [{"text": prompt}]
+    for f in uploaded_files:
+        b64_str = _encode_image_fast(f)
+        parts.append({
+            "inline_data": {
+                "mime_type": "image/jpeg",
+                "data": b64_str,
+            }
+        })
 
-    for fallback in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]:
-        if fallback not in candidate_models:
-            candidate_models.append(fallback)
+    payload = {
+        "contents": [{"parts": parts}],
+        "generationConfig": {"temperature": 0.1},
+    }
 
+    # 빠르고 안정적인 모델만 순서대로 시도 (각 최대 20초 제한)
+    candidate_models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite"]
     errors = []
     raw_text = ""
 
-    for m_name in candidate_models[:5]:
+    for m_name in candidate_models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={gemini_api_key}"
         try:
-            response = client.models.generate_content(
-                model=m_name,
-                contents=[prompt] + images,
-            )
-            raw_text = response.text.strip()
-            break
+            resp = requests.post(url, json=payload, timeout=20)
+            if resp.status_code == 200:
+                data = resp.json()
+                raw_text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                break
+            else:
+                errors.append(f"[{m_name}] HTTP {resp.status_code}: {resp.text[:150]}")
         except Exception as e:
             errors.append(f"[{m_name}] {e}")
-            continue
 
     if not raw_text:
         raise RuntimeError(" / ".join(errors))
