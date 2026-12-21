@@ -1,3 +1,4 @@
+# ==================== PART 1 시작 ====================
 import json
 import re
 import time
@@ -5,7 +6,12 @@ import requests
 import streamlit as st
 import pandas as pd
 from database import save_match_data_to_sheets, load_sheet_data
-from auto_scanner import _encode_image_fast, _get_available_gemini_models
+from auto_scanner import (
+    _encode_image_fast,
+    _get_available_gemini_models,
+    extract_odds_from_images,
+    check_team_status,
+)
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -30,8 +36,10 @@ def get_sheet_autocomplete_options(spreadsheet_id):
             pass
 
     seasons = sorted(seasons_set, reverse=True)
+    if "26-27" not in seasons:
+        seasons.insert(0, "26-27")
     if "25-26" not in seasons:
-        seasons.insert(0, "25-26")
+        seasons.append("25-26")
 
     leagues = sorted(leagues_set)
     if "PL" not in leagues:
@@ -245,6 +253,139 @@ def render_fotmob_ai_box(key_prefix, key_map, home_hint="", away_hint=""):
             st.success(st.session_state.pop(msg_key))
 
 
+def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
+    """1단계 와이즈토토 스샷 AI 일괄 등록 + 리그별 정렬 + 팀명 시트 대조/수정"""
+    gemini_api_key = st.secrets.get("GEMINI_API_KEY", "")
+    existing_teams = set(ac_teams)
+
+    if "t1_wt_df" not in st.session_state:
+        st.session_state.t1_wt_df = pd.DataFrame()
+
+    with st.expander("📸 [AI 자동화] 와이즈토토 스샷으로 경기 목록 일괄 등록 (리그별 정리 & 팀명 수정)", expanded=True):
+        st.caption("와이즈토토 화면 스샷을 올리면 리그별로 묶어서 표를 만들어줍니다. 팀명을 내 시트 기준으로 확인·수정한 뒤 대기열에 한 번에 추가하세요.")
+        c_wt1, c_wt2 = st.columns([2, 1])
+        wt_files = c_wt1.file_uploader(
+            "와이즈토토 스크린샷 업로드 (여러 장 가능)",
+            type=["png", "jpg", "jpeg", "webp"],
+            accept_multiple_files=True,
+            key="t1_wt_uploader",
+        )
+        wt_season = c_wt2.text_input("적용 시즌", value="26-27", key="t1_wt_season")
+
+        if st.button("🤖 와이즈토토 스샷에서 경기 목록 추출하기", type="primary", use_container_width=True, key="btn_t1_wt_ocr"):
+            if not gemini_api_key:
+                st.error("Secrets에 `GEMINI_API_KEY`가 등록되어 있지 않습니다.")
+            elif not wt_files:
+                st.warning("먼저 와이즈토토 스크린샷을 올려주세요.")
+            else:
+                with st.spinner("Gemini AI가 와이즈토토 스샷에서 경기를 읽고 있습니다..."):
+                    try:
+                        extracted = extract_odds_from_images(gemini_api_key, wt_files, overseas_bms)
+                        rows = []
+                        for item in extracted:
+                            lg_raw = str(item.get("league", "")).strip()
+                            if lg_raw.upper() == "EPL":
+                                lg_raw = "PL"
+                            h_name = str(item.get("home", "")).strip()
+                            a_name = str(item.get("away", "")).strip()
+                            b_odds = item.get("odds", {}).get("배트맨", [0.0, 0.0, 0.0])
+                            if not (isinstance(b_odds, list) and len(b_odds) == 3):
+                                b_odds = [0.0, 0.0, 0.0]
+                            rows.append({
+                                "등록": True,
+                                "팀명체크": check_team_status(h_name, a_name, existing_teams),
+                                "시즌": wt_season,
+                                "리그명": lg_raw or "기타",
+                                "경기날짜": str(item.get("date", "")).strip(),
+                                "홈팀": h_name,
+                                "원정팀": a_name,
+                                "배트맨_홈": float(b_odds[0]),
+                                "배트맨_무": float(b_odds[1]),
+                                "배트맨_원": float(b_odds[2]),
+                            })
+                        if rows:
+                            df_wt = pd.DataFrame(rows).sort_values(["리그명", "경기날짜"]).reset_index(drop=True)
+                            st.session_state.t1_wt_df = df_wt
+                            st.success(f"🎉 총 {len(df_wt)}경기 추출 완료! 아래에서 팀명을 확인·수정한 뒤 대기열에 추가하세요.")
+                            st.rerun()
+                        else:
+                            st.warning("이미지에서 경기를 찾지 못했습니다.")
+                    except Exception as e:
+                        st.error(f"AI 분석 오류: {e}")
+
+        if not st.session_state.t1_wt_df.empty:
+            st.markdown("###### ✏️ 추출된 경기 팀명 시트 기준으로 수정 (필요 시)")
+            cur_teams = sorted(
+                set(st.session_state.t1_wt_df["홈팀"].astype(str).str.strip())
+                | set(st.session_state.t1_wt_df["원정팀"].astype(str).str.strip())
+            )
+            c_r1, c_r2, c_r3 = st.columns([1.4, 1.6, 1])
+            old_tm = c_r1.selectbox("바꿀 팀명", cur_teams, key="t1_wt_old_tm")
+            new_tm_sel = c_r2.selectbox(
+                "시트 기존 팀명 선택 (또는 직접 입력)",
+                options=ac_teams,
+                index=None,
+                placeholder="시트 팀명 검색 또는 직접 입력",
+                accept_new_options=True,
+                key="t1_wt_new_tm",
+            )
+            if c_r3.button("🔄 일괄 변경", use_container_width=True, key="btn_t1_wt_rename"):
+                if new_tm_sel and str(new_tm_sel).strip():
+                    new_name = str(new_tm_sel).strip()
+                    df_fix = st.session_state.t1_wt_df.copy()
+                    df_fix["홈팀"] = df_fix["홈팀"].replace(old_tm, new_name)
+                    df_fix["원정팀"] = df_fix["원정팀"].replace(old_tm, new_name)
+                    df_fix["팀명체크"] = [
+                        check_team_status(r["홈팀"], r["원정팀"], existing_teams)
+                        for _, r in df_fix.iterrows()
+                    ]
+                    st.session_state.t1_wt_df = df_fix
+                    st.success(f"✅ `{old_tm}` ➔ `{new_name}` 변경 완료!")
+                    st.rerun()
+
+            edited_wt = st.data_editor(
+                st.session_state.t1_wt_df,
+                use_container_width=True,
+                num_rows="dynamic",
+                key="t1_wt_editor",
+            )
+
+            c_b1, c_b2 = st.columns([3, 1])
+            with c_b1:
+                if st.button("➕ 체크한 경기 대기열에 일괄 추가", type="primary", use_container_width=True, key="btn_t1_wt_add_queue"):
+                    df_chk = edited_wt[edited_wt["등록"] == True]
+                    added = 0
+                    for _, r in df_chk.iterrows():
+                        h_t = str(r.get("홈팀", "")).strip()
+                        a_t = str(r.get("원정팀", "")).strip()
+                        if not h_t or not a_t:
+                            continue
+                        st.session_state.match_queue.append({
+                            "season": str(r.get("시즌", wt_season)).strip(),
+                            "league": str(r.get("리그명", "PL")).strip(),
+                            "date": str(r.get("경기날짜", "")).strip(),
+                            "home": h_t,
+                            "away": a_t,
+                            "batman_odds": (
+                                float(r.get("배트맨_홈", 0.0) or 0.0),
+                                float(r.get("배트맨_무", 0.0) or 0.0),
+                                float(r.get("배트맨_원", 0.0) or 0.0),
+                            ),
+                            "target_bms": list(selected_overseas) if selected_overseas else list(overseas_bms),
+                        })
+                        added += 1
+                    if added > 0:
+                        st.session_state.t1_wt_df = pd.DataFrame()
+                        st.success(f"🎉 {added}경기가 대기열에 일괄 등록되었습니다!")
+                        st.rerun()
+                    else:
+                        st.warning("대기열에 추가할 경기를 1개 이상 체크해 주세요.")
+            with c_b2:
+                if st.button("🗑️ 표 비우기", use_container_width=True, key="btn_t1_wt_clear"):
+                    st.session_state.t1_wt_df = pd.DataFrame()
+                    st.rerun()
+# ==================== PART 1 끝 (엔터 1번 후 PART 2 붙여넣기) ====================
+# ==================== PART 2 시작 ====================
 def render_tab1(spreadsheet_id, bookmakers):
     st.subheader("📝 경기 데이터 입력 & 저장")
 
@@ -262,13 +403,21 @@ def render_tab1(spreadsheet_id, bookmakers):
 
         with col_step1:
             st.subheader("1️⃣ [1단계] 와이즈토토 배트맨 경기 등록")
-            st.caption("와이즈토토를 보면서 배트맨 배당과 경기 정보를 등록해 대기열에 담아둡니다. (시즌·리그·팀명 자동완성 지원)")
+            st.caption("와이즈토토 스샷 AI로 한 번에 모으거나, 아래 수동 입력으로 대기열에 담아둡니다.")
+
+            overseas_bms = [b for b in bookmakers if b != "배트맨"]
+            # 현재 체크된 해외 업체 상태 반영 (기본 전체 선택)
+            current_selected_overseas = [obm for obm in overseas_bms if st.session_state.get(f"chk_{obm}", True)]
+
+            # 📸 와이즈토토 스샷 AI 일괄 등록 박스
+            render_wisetoto_queue_ai_box(ac_teams, overseas_bms, current_selected_overseas)
 
             with st.container(border=True):
+                st.markdown("##### ✍️ 수동 1경기 등록")
                 c_q1, c_q2, c_q3 = st.columns(3)
-                q_season = autocomplete_input(c_q1, "시즌", ac_seasons, default_val="25-26", key="q_in_season", placeholder="예: 25-26")
+                q_season = autocomplete_input(c_q1, "시즌", ac_seasons, default_val="26-27", key="q_in_season", placeholder="예: 26-27")
                 q_league = autocomplete_input(c_q2, "리그명", ac_leagues, default_val="PL", key="q_in_league", placeholder="예: PL")
-                q_date = c_q3.text_input("경기 날짜", value="25.08.16", key="q_in_date")
+                q_date = c_q3.text_input("경기 날짜", value="26.12.22", key="q_in_date")
 
                 c_qt1, c_qt2 = st.columns(2)
                 q_home = autocomplete_input(c_qt1, "홈팀", ac_teams, default_val="", key="q_in_home", placeholder="팀명 검색 또는 신규 입력 후 Enter")
@@ -282,7 +431,6 @@ def render_tab1(spreadsheet_id, bookmakers):
 
                 st.markdown("**🌐 대상 해외 북메이커 선택**")
                 selected_overseas = []
-                overseas_bms = [b for b in bookmakers if b != "배트맨"]
                 cols_chk = st.columns(4)
                 for idx, obm in enumerate(overseas_bms):
                     with cols_chk[idx % 4]:
@@ -413,7 +561,6 @@ def render_tab1(spreadsheet_id, bookmakers):
                 }
                 render_fotmob_ai_box(f"q_{cur_idx}", q_key_map, cur_match["home"], cur_match["away"])
 
-                # 위젯 기본값 초기화 (AI 자동 입력값과 충돌 방지)
                 q_defaults = {
                     "home_1h": 0, "home_2h": 0, "away_1h": 0, "away_2h": 0,
                     "home_tac": "4-2-3-1", "away_tac": "4-3-3",
@@ -485,9 +632,9 @@ def render_tab1(spreadsheet_id, bookmakers):
     else:
         st.subheader("1️⃣ 경기 기본 정보 & 팀명")
         c_m1, c_m2, c_m3 = st.columns(3)
-        season = autocomplete_input(c_m1, "시즌", ac_seasons, default_val="25-26", key="in_season", placeholder="예: 25-26")
+        season = autocomplete_input(c_m1, "시즌", ac_seasons, default_val="26-27", key="in_season", placeholder="예: 26-27")
         league = autocomplete_input(c_m2, "리그명", ac_leagues, default_val="PL", key="in_league", placeholder="예: PL")
-        match_date = c_m3.text_input("경기 날짜", value="25.08.16", key="in_match_date")
+        match_date = c_m3.text_input("경기 날짜", value="26.12.22", key="in_match_date")
 
         c_t1, c_t2 = st.columns(2)
         home_team = autocomplete_input(c_t1, "홈팀", ac_teams, default_val="", key="in_home_team", placeholder="팀명 검색 또는 신규 입력 후 Enter")
@@ -595,3 +742,4 @@ def render_tab1(spreadsheet_id, bookmakers):
                     st.success(f"🎉 성공: {msg}")
                 else:
                     st.error(f"저장 중 오류 발생: {msg}")
+# ==================== PART 2 끝 ====================
