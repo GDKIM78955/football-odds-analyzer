@@ -1,0 +1,29 @@
+name: Pinnacle Odds Auto Updater
+
+on:
+  schedule:
+    # 매시간 5분에 실행 (오늘/내일 경기가 없으면 API 0회 호출 후 즉시 종료)
+    - cron: "5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  update-pinnacle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install requests gspread google-auth
+
+      - name: Run Pinnacle updater
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+          SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
+          GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
+        run: python pinnacle_auto_updater.py
