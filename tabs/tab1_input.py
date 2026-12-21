@@ -1,4 +1,5 @@
 # ==================== PART 1 시작 ====================
+import difflib
 import json
 import re
 import time
@@ -47,6 +48,60 @@ def get_sheet_autocomplete_options(spreadsheet_id):
 
     teams = sorted(teams_set)
     return seasons, leagues, teams
+
+
+def auto_match_sheet_team(raw_name, existing_teams):
+    """추출된 팀명을 기존 구글 시트 팀명과 비교해 가장 비슷한 이름으로 자동 보정"""
+    clean = str(raw_name).strip()
+    if not clean or not existing_teams:
+        return clean, "none"
+
+    if clean in existing_teams:
+        return clean, "exact"
+
+    norm_raw = re.sub(r"\s+", "", clean).lower()
+    norm_map = {re.sub(r"\s+", "", t).lower(): t for t in existing_teams}
+
+    # 1) 공백/대소문자만 다른 경우
+    if norm_raw in norm_map:
+        return norm_map[norm_raw], "auto"
+
+    # 2) 포함 관계 (예: '레알마드' -> '레알마드리드', 'A빌라' -> '아스톤빌라')
+    sub_candidates = []
+    kr_core = re.sub(r"^[a-zA-Z]+", "", norm_raw)  # 앞 영문 약자 제거 (A빌라 -> 빌라)
+    for n_sheet, orig_sheet in norm_map.items():
+        if len(norm_raw) >= 2 and (norm_raw in n_sheet or n_sheet in norm_raw):
+            sub_candidates.append((n_sheet, orig_sheet))
+        elif len(kr_core) >= 2 and kr_core != norm_raw and kr_core in n_sheet:
+            sub_candidates.append((n_sheet, orig_sheet))
+
+    if sub_candidates:
+        best = max(
+            sub_candidates,
+            key=lambda x: difflib.SequenceMatcher(None, norm_raw, x[0]).ratio(),
+        )
+        return best[1], "auto"
+
+    # 3) 문자열 유사도 매칭 (60% 이상 일치 시 자동 보정)
+    close = difflib.get_close_matches(norm_raw, list(norm_map.keys()), n=1, cutoff=0.6)
+    if close:
+        return norm_map[close[0]], "auto"
+
+    return clean, "none"
+
+
+def make_team_check_label(h_status, a_status):
+    """홈/원정 매칭 결과에 따라 상태 배지 생성"""
+    if h_status == "exact" and a_status == "exact":
+        return "✅ 일치"
+    missing = []
+    if h_status == "none":
+        missing.append("홈")
+    if a_status == "none":
+        missing.append("원정")
+    if missing:
+        return f"⚠️ {'/'.join(missing)} 확인"
+    return "🔄 자동보정(확인)"
 
 
 def autocomplete_input(container, label, options, default_val="", key=None, placeholder="선택 또는 직접 입력 후 Enter"):
@@ -254,15 +309,15 @@ def render_fotmob_ai_box(key_prefix, key_map, home_hint="", away_hint=""):
 
 
 def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
-    """1단계 와이즈토토 스샷 AI 일괄 등록 + 리그 필터/정렬 + 팀명 시트 대조/수정"""
+    """1단계 와이즈토토 스샷 AI 일괄 등록 + 시트 팀명 자동 보정 + 리그 필터/정렬 + 수동 수정"""
     gemini_api_key = st.secrets.get("GEMINI_API_KEY", "")
     existing_teams = set(ac_teams)
 
     if "t1_wt_df" not in st.session_state:
         st.session_state.t1_wt_df = pd.DataFrame()
 
-    with st.expander("📸 [AI 자동화] 와이즈토토 스샷으로 경기 목록 일괄 등록 (리그 필터 & 팀명 수정)", expanded=True):
-        st.caption("와이즈토토 화면 스샷을 올리면 리그별로 묶어서 표를 만들어줍니다. 안 쓰는 리그는 X로 제외하고 팀명 확인 후 대기열에 추가하세요.")
+    with st.expander("📸 [AI 자동화] 와이즈토토 스샷으로 경기 목록 일괄 등록 (시트 팀명 자동 보정 & 수정)", expanded=True):
+        st.caption("와이즈토토 화면 스샷을 올리면 내 구글 시트 팀명과 비슷한 이름으로 자동 보정해 줍니다. 안 쓰는 리그는 X로 제외하고 틀린 팀명만 수정하세요.")
         c_wt1, c_wt2 = st.columns([2, 1])
         wt_files = c_wt1.file_uploader(
             "와이즈토토 스크린샷 업로드 (여러 장 가능)",
@@ -278,7 +333,7 @@ def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
             elif not wt_files:
                 st.warning("먼저 와이즈토토 스크린샷을 올려주세요.")
             else:
-                with st.spinner("Gemini AI가 와이즈토토 스샷에서 경기를 읽고 있습니다..."):
+                with st.spinner("Gemini AI가 와이즈토토 스샷에서 경기를 읽고 시트 팀명으로 자동 보정 중..."):
                     try:
                         extracted = extract_odds_from_images(gemini_api_key, wt_files, overseas_bms)
                         rows = []
@@ -286,14 +341,16 @@ def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
                             lg_raw = str(item.get("league", "")).strip()
                             if lg_raw.upper() == "EPL":
                                 lg_raw = "PL"
-                            h_name = str(item.get("home", "")).strip()
-                            a_name = str(item.get("away", "")).strip()
+                            raw_h = str(item.get("home", "")).strip()
+                            raw_a = str(item.get("away", "")).strip()
+                            h_name, h_st = auto_match_sheet_team(raw_h, existing_teams)
+                            a_name, a_st = auto_match_sheet_team(raw_a, existing_teams)
                             b_odds = item.get("odds", {}).get("배트맨", [0.0, 0.0, 0.0])
                             if not (isinstance(b_odds, list) and len(b_odds) == 3):
                                 b_odds = [0.0, 0.0, 0.0]
                             rows.append({
                                 "등록": True,
-                                "팀명체크": check_team_status(h_name, a_name, existing_teams),
+                                "팀명체크": make_team_check_label(h_st, a_st),
                                 "시즌": wt_season,
                                 "리그명": lg_raw or "기타",
                                 "경기날짜": str(item.get("date", "")).strip(),
@@ -307,7 +364,7 @@ def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
                             df_wt = pd.DataFrame(rows).sort_values(["리그명", "경기날짜"]).reset_index(drop=True)
                             st.session_state.t1_wt_df = df_wt
                             st.session_state.pop("t1_wt_league_filter", None)
-                            st.success(f"🎉 총 {len(df_wt)}경기 추출 완료! 안 쓰는 리그는 아래에서 제외하고 대기열에 추가하세요.")
+                            st.success(f"🎉 총 {len(df_wt)}경기 추출 & 시트 팀명 자동 보정 완료! `🔄 자동보정`이나 `⚠️ 확인` 항목만 확인해 주세요.")
                             st.rerun()
                         else:
                             st.warning("이미지에서 경기를 찾지 못했습니다.")
@@ -315,7 +372,6 @@ def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
                         st.error(f"AI 분석 오류: {e}")
 
         if not st.session_state.t1_wt_df.empty:
-            # 🏆 안 쓰는 리그 제외 필터
             found_leagues = sorted(st.session_state.t1_wt_df["리그명"].dropna().astype(str).unique().tolist())
             sel_wt_leagues = st.multiselect(
                 "🏆 대기열에 넣을 리그 선택 (시트에 안 쓰는 리그는 X 눌러 제외)",
@@ -333,7 +389,7 @@ def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
             if df_view.empty:
                 st.info("선택된 리그가 없습니다. 위에서 등록할 리그를 1개 이상 선택해 주세요.")
             else:
-                st.markdown("###### ✏️ 추출된 경기 팀명 시트 기준으로 수정 (필요 시)")
+                st.markdown("###### ✏️ 잘못 보정된 팀명 직접 수정 (표 더블클릭 또는 아래 일괄 변경)")
                 cur_teams = sorted(
                     set(df_view["홈팀"].astype(str).str.strip())
                     | set(df_view["원정팀"].astype(str).str.strip())
