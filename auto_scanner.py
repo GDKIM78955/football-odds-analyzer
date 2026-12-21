@@ -240,7 +240,7 @@ def fetch_odds_api_multi(api_key, selected_league_names, start_dt, end_dt, seaso
 
 
 def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers):
-    """Gemini Vision으로 와이즈토토/해외배당 스샷 분석 (404 방지 모델 자동 폴백)"""
+    """Gemini Vision으로 와이즈토토/해외배당 스샷 분석 (사용 가능한 모델 자동 탐색)"""
     from google import genai
 
     client = genai.Client(api_key=gemini_api_key)
@@ -276,11 +276,29 @@ def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers
   }}
 ]
 """
-    candidate_models = ["gemini-2.0-flash", "gemini-2.5-flash", "gemini-1.5-flash"]
-    last_err = None
+    # API 키에서 실제 사용 가능한 Gemini 모델 목록 자동 조회
+    candidate_models = []
+    try:
+        for m in client.models.list():
+            m_name = getattr(m, "name", "")
+            actions = getattr(m, "supported_actions", None) or getattr(m, "supported_generation_methods", None) or []
+            if "gemini" in m_name.lower() and ("generateContent" in actions or not actions):
+                clean_name = m_name.replace("models/", "")
+                if "flash" in clean_name.lower() and "tts" not in clean_name.lower() and "image" not in clean_name.lower():
+                    candidate_models.insert(0, clean_name)
+                elif "pro" in clean_name.lower():
+                    candidate_models.append(clean_name)
+    except Exception:
+        pass
+
+    for fallback in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]:
+        if fallback not in candidate_models:
+            candidate_models.append(fallback)
+
+    errors = []
     raw_text = ""
 
-    for m_name in candidate_models:
+    for m_name in candidate_models[:5]:
         try:
             response = client.models.generate_content(
                 model=m_name,
@@ -289,11 +307,11 @@ def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers
             raw_text = response.text.strip()
             break
         except Exception as e:
-            last_err = e
+            errors.append(f"[{m_name}] {e}")
             continue
 
     if not raw_text:
-        raise RuntimeError(f"모든 Gemini 모델 호출 실패: {last_err}")
+        raise RuntimeError(" / ".join(errors))
 
     match = re.search(r"\[.*\]", raw_text, re.DOTALL)
     if not match:
@@ -520,7 +538,6 @@ def render_auto_scanner(spreadsheet_id, overseas_bookmakers):
         st.markdown("##### 3️⃣ 임시 검토표 (팀명·배당 확인 및 직접 수정 후 체크한 경기만 저장)")
         st.caption("💡 `팀명체크`에 `⚠️ 확인`이 뜬 팀은 내 구글 시트 기존 팀명과 다르다는 뜻입니다. 아래 표에서 `홈팀`/`원정팀` 셀을 더블클릭해 직접 고치거나, 바로 아래 일괄 수정창을 이용하세요.")
 
-        # 자동번역 팀명 일괄 수정기
         with st.expander("✏️ 자동번역 팀명 내 시트 기준으로 일괄 수정하기 (선택)", expanded=False):
             cur_teams = sorted(
                 set(st.session_state.auto_scan_df["홈팀"].astype(str).str.strip())
