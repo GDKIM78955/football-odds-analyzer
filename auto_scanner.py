@@ -4,9 +4,9 @@ import requests
 import json
 import re
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
 from PIL import Image
-from database import get_gspread_client, clear_sheet_cache
+from database import get_gspread_client, load_sheet_data, clear_sheet_cache
 
 # The Odds API 지원 주요 축구 리그 목록 (화면 표시명: (API 키, 시트 리그명))
 ODDS_API_LEAGUES = {
@@ -37,9 +37,102 @@ API_TO_SHEET_BM = {
     "ladbrokes": "ladbrokes",
 }
 
+# 기본 영문 -> 한글 팀명 자동 변환 사전 (앱 화면에서 직접 수정 가능)
+TEAM_EN_TO_KR = {
+    # EPL
+    "Arsenal": "아스널", "Aston Villa": "A빌라", "Bournemouth": "본머스",
+    "AFC Bournemouth": "본머스", "Brentford": "브렌트퍼드", "Brighton and Hove Albion": "브라이튼",
+    "Brighton": "브라이튼", "Burnley": "번리", "Chelsea": "첼시",
+    "Crystal Palace": "크리스탈팰리스", "Everton": "에버턴", "Fulham": "풀럼",
+    "Ipswich Town": "입스위치", "Leeds United": "리즈", "Leicester City": "레스터",
+    "Liverpool": "리버풀", "Luton Town": "루턴", "Manchester City": "맨시티",
+    "Manchester United": "맨유", "Newcastle United": "뉴캐슬", "Nottingham Forest": "노팅엄",
+    "Sheffield United": "셰필드U", "Southampton": "사우샘프턴", "Sunderland": "선덜랜드",
+    "Tottenham Hotspur": "토트넘", "West Ham United": "웨스트햄", "Wolverhampton Wanderers": "울버햄튼",
+    # 라리가
+    "Alaves": "알라베스", "Deportivo Alaves": "알라베스", "Athletic Bilbao": "A빌바오",
+    "Athletic Club": "A빌바오", "Atletico Madrid": "AT마드리드", "Barcelona": "바르셀로나",
+    "Celta Vigo": "셀타비고", "Espanyol": "에스파뇰", "Getafe": "헤타페",
+    "Girona": "지로나", "Las Palmas": "라스팔마스", "Leganes": "레가네스",
+    "Mallorca": "마요르카", "Osasuna": "오사수나", "Rayo Vallecano": "라요",
+    "Real Betis": "베티스", "Real Madrid": "레알마드리드", "Real Sociedad": "소시에다드",
+    "Real Valladolid": "바야돌리드", "Sevilla": "세비야", "Valencia": "발렌시아",
+    "Villarreal": "비야레알",
+    # 세리에A
+    "AC Milan": "AC밀란", "AS Roma": "AS로마", "Atalanta": "아탈란타",
+    "Bologna": "볼로냐", "Cagliari": "칼리아리", "Como": "코모",
+    "Empoli": "엠폴리", "Fiorentina": "피오렌티나", "Genoa": "제노아",
+    "Hellas Verona": "베로나", "Inter Milan": "인테르", "Internazionale": "인테르",
+    "Juventus": "유벤투스", "Lazio": "라치오", "Lecce": "레체",
+    "Monza": "몬차", "Napoli": "나폴리", "Parma": "파르마",
+    "Torino": "토리노", "Udinese": "우디네세", "Venezia": "베네치아",
+    # 분데스리가
+    "Augsburg": "아우크스부르크", "FC Augsburg": "아우크스부르크", "Bayer Leverkusen": "레버쿠젠",
+    "Bayern Munich": "바이에른뮌헨", "Borussia Dortmund": "도르트문트",
+    "Borussia Monchengladbach": "묀헨글라트바흐", "Eintracht Frankfurt": "프랑크푸르트",
+    "SC Freiburg": "프라이부르크", "Freiburg": "프라이부르크", "FC Heidenheim": "하이덴하임",
+    "TSG Hoffenheim": "호펜하임", "Hoffenheim": "호펜하임", "Holstein Kiel": "홀슈타인킬",
+    "FSV Mainz 05": "마인츠", "Mainz 05": "마인츠", "RB Leipzig": "라이프치히",
+    "FC St. Pauli": "장크트파울리", "VfB Stuttgart": "슈투트가르트", "Stuttgart": "슈투트가르트",
+    "Union Berlin": "우니온베를린", "VfL Bochum": "보훔", "VfL Wolfsburg": "볼프스부르크",
+    "Wolfsburg": "볼프스부르크", "Werder Bremen": "베르더브레멘",
+    # 리그1
+    "Angers": "앙제", "Auxerre": "오세르", "Brest": "브레스트",
+    "Le Havre": "르아브르", "Lens": "랑스", "Lille": "릴",
+    "Lyon": "리옹", "Marseille": "마르세유", "AS Monaco": "모나코", "Monaco": "모나코",
+    "Montpellier": "몽펠리에", "Nantes": "낭트", "Nice": "니스",
+    "Paris Saint Germain": "PSG", "Reims": "랭스", "Rennes": "렌",
+    "Saint-Etienne": "생테티엔", "Strasbourg": "스트라스부르", "Toulouse": "툴루즈",
+}
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def get_existing_sheet_teams(spreadsheet_id):
+    """구글 시트(경기내용·배트맨·라운드스캔)에 이미 저장된 기존 팀명 집합 반환"""
+    teams = set()
+    for s_name in ["경기내용", "배트맨", "라운드스캔"]:
+        try:
+            df = load_sheet_data(s_name, spreadsheet_id)
+            if df is not None and not df.empty:
+                for col in ["홈팀", "원정팀"]:
+                    if col in df.columns:
+                        teams.update(v for v in df[col].dropna().astype(str).str.strip() if v and v != "-")
+        except Exception:
+            pass
+    return teams
+
+
+def translate_team(en_name, custom_map=None):
+    """영문 팀명을 한글 팀명으로 변환 (사용자 수정 사전 우선 적용)"""
+    clean = str(en_name).strip()
+    merged = dict(TEAM_EN_TO_KR)
+    if custom_map:
+        merged.update(custom_map)
+    if clean in merged:
+        return merged[clean]
+    for k, v in merged.items():
+        if k.lower() == clean.lower():
+            return v
+    return clean
+
+
+def check_team_status(home, away, existing_teams):
+    """홈팀/원정팀이 기존 시트 팀명과 일치하는지 표시"""
+    if not existing_teams:
+        return "-"
+    h_ok = str(home).strip() in existing_teams
+    a_ok = str(away).strip() in existing_teams
+    if h_ok and a_ok:
+        return "✅ 일치"
+    missing = []
+    if not h_ok:
+        missing.append("홈")
+    if not a_ok:
+        missing.append("원정")
+    return f"⚠️ {'/'.join(missing)} 확인"
+
 
 def col_num_to_letter(n):
-    """열 번호(1-based)를 엑셀/구글시트 열 문자(A, Z, AA, AN 등)로 변환"""
     result = ""
     while n > 0:
         n, rem = divmod(n - 1, 26)
@@ -47,84 +140,107 @@ def col_num_to_letter(n):
     return result
 
 
-def fetch_odds_api_matches(api_key, sport_key, league_label, season, overseas_bookmakers):
-    """The Odds API에서 예정 경기 및 7개사 승무패 배당 수집"""
-    url = f"https://api.the-odds-api.com/v4/sports/{sport_key}/odds/"
-    params = {
-        "apiKey": api_key,
-        "regions": "eu,uk",
-        "markets": "h2h",
-        "oddsFormat": "decimal",
-    }
-    resp = requests.get(url, params=params, timeout=15)
-    remaining = resp.headers.get("x-requests-remaining", "?")
-    if resp.status_code != 200:
-        return None, remaining, f"API 오류 ({resp.status_code}): {resp.text[:200]}"
+def fetch_odds_api_multi(api_key, selected_league_names, start_dt, end_dt, season, overseas_bookmakers, existing_teams, custom_map=None):
+    """선택한 여러 리그에서 지정 날짜 범위의 경기 및 7개사 배당 수집"""
+    all_rows = []
+    remaining = "?"
+    errors = []
 
-    events = resp.json()
-    rows = []
-    for ev in events:
-        home_team = ev.get("home_team", "").strip()
-        away_team = ev.get("away_team", "").strip()
-        commence = ev.get("commence_time", "")
-        try:
-            dt_utc = datetime.strptime(commence, "%Y-%m-%dT%H:%M:%SZ")
-            dt_kst = dt_utc + timedelta(hours=9)
-            date_str = dt_kst.strftime("%y.%m.%d")
-        except Exception:
-            date_str = ""
-
-        row = {
-            "저장": True,
-            "시즌": season,
-            "리그명": league_label,
-            "경기날짜": date_str,
-            "홈팀": home_team,
-            "원정팀": away_team,
-            "배트맨_홈": 0.0,
-            "배트맨_무": 0.0,
-            "배트맨_원": 0.0,
-            "핸디캡기준": "-1.0",
-            "언오버기준": 2.5,
+    for lg_display in selected_league_names:
+        sport_key, lg_label = ODDS_API_LEAGUES[lg_display]
+        url = f"https://api.the-odds-api.com/v4/sports/{sport_key}/odds/"
+        params = {
+            "apiKey": api_key,
+            "regions": "eu,uk",
+            "markets": "h2h",
+            "oddsFormat": "decimal",
         }
-        for obm in overseas_bookmakers:
-            row[f"{obm}_홈"] = 0.0
-            row[f"{obm}_무"] = 0.0
-            row[f"{obm}_원"] = 0.0
+        try:
+            resp = requests.get(url, params=params, timeout=15)
+            remaining = resp.headers.get("x-requests-remaining", remaining)
+            if resp.status_code != 200:
+                errors.append(f"{lg_label}: API 오류({resp.status_code})")
+                continue
+            events = resp.json()
+        except Exception as e:
+            errors.append(f"{lg_label}: {e}")
+            continue
 
-        for bm in ev.get("bookmakers", []):
-            bm_key = bm.get("key", "").lower()
-            sheet_bm = API_TO_SHEET_BM.get(bm_key)
-            if not sheet_bm or sheet_bm not in overseas_bookmakers:
-                continue
-            # 이미 값이 채워진 경우(예: unibet_eu와 unibet_uk 중복) 건너뜀
-            if row[f"{sheet_bm}_홈"] > 0:
-                continue
-            for mkt in bm.get("markets", []):
-                if mkt.get("key") != "h2h":
+        for ev in events:
+            commence = ev.get("commence_time", "")
+            try:
+                dt_utc = datetime.strptime(commence, "%Y-%m-%dT%H:%M:%SZ")
+                dt_kst = dt_utc + timedelta(hours=9)
+                match_date_obj = dt_kst.date()
+                if not (start_dt <= match_date_obj <= end_dt):
                     continue
-                h_odd, d_odd, a_odd = 0.0, 0.0, 0.0
-                for out in mkt.get("outcomes", []):
-                    name = out.get("name", "")
-                    price = float(out.get("price", 0.0))
-                    if name == home_team:
-                        h_odd = price
-                    elif name == away_team:
-                        a_odd = price
-                    elif name.lower() == "draw":
-                        d_odd = price
-                if h_odd > 0 and d_odd > 0 and a_odd > 0:
-                    row[f"{sheet_bm}_홈"] = h_odd
-                    row[f"{sheet_bm}_무"] = d_odd
-                    row[f"{sheet_bm}_원"] = a_odd
+                date_str = dt_kst.strftime("%y.%m.%d")
+                sort_ts = dt_kst.strftime("%Y%m%d%H%M")
+            except Exception:
+                date_str = ""
+                sort_ts = "999999999999"
 
-        rows.append(row)
+            en_home = ev.get("home_team", "").strip()
+            en_away = ev.get("away_team", "").strip()
+            kr_home = translate_team(en_home, custom_map)
+            kr_away = translate_team(en_away, custom_map)
 
-    return pd.DataFrame(rows), remaining, None
+            row = {
+                "_sort": sort_ts,
+                "저장": True,
+                "팀명체크": check_team_status(kr_home, kr_away, existing_teams),
+                "시즌": season,
+                "리그명": lg_label,
+                "경기날짜": date_str,
+                "홈팀": kr_home,
+                "원정팀": kr_away,
+                "배트맨_홈": 0.0,
+                "배트맨_무": 0.0,
+                "배트맨_원": 0.0,
+                "핸디캡기준": "-1.0",
+                "언오버기준": 2.5,
+            }
+            for obm in overseas_bookmakers:
+                row[f"{obm}_홈"] = 0.0
+                row[f"{obm}_무"] = 0.0
+                row[f"{obm}_원"] = 0.0
+
+            for bm in ev.get("bookmakers", []):
+                bm_key = bm.get("key", "").lower()
+                sheet_bm = API_TO_SHEET_BM.get(bm_key)
+                if not sheet_bm or sheet_bm not in overseas_bookmakers:
+                    continue
+                if row[f"{sheet_bm}_홈"] > 0:
+                    continue
+                for mkt in bm.get("markets", []):
+                    if mkt.get("key") != "h2h":
+                        continue
+                    h_odd, d_odd, a_odd = 0.0, 0.0, 0.0
+                    for out in mkt.get("outcomes", []):
+                        name = out.get("name", "")
+                        price = float(out.get("price", 0.0))
+                        if name == en_home:
+                            h_odd = price
+                        elif name == en_away:
+                            a_odd = price
+                        elif name.lower() == "draw":
+                            d_odd = price
+                    if h_odd > 0 and d_odd > 0 and a_odd > 0:
+                        row[f"{sheet_bm}_홈"] = h_odd
+                        row[f"{sheet_bm}_무"] = d_odd
+                        row[f"{sheet_bm}_원"] = a_odd
+
+            all_rows.append(row)
+
+    if not all_rows:
+        return pd.DataFrame(), remaining, " / ".join(errors) if errors else None
+
+    df = pd.DataFrame(all_rows).sort_values("_sort").drop(columns=["_sort"]).reset_index(drop=True)
+    return df, remaining, " / ".join(errors) if errors else None
 
 
 def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers):
-    """Gemini Vision으로 배당 스크린샷에서 업체별 승무패 배당 추출"""
+    """Gemini Vision으로 와이즈토토/해외배당 스샷 분석 (404 방지 모델 자동 폴백)"""
     from google import genai
 
     client = genai.Client(api_key=gemini_api_key)
@@ -133,45 +249,63 @@ def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers
     bm_list_str = ", ".join(["배트맨"] + overseas_bookmakers)
     prompt = f"""
 너는 축구 배당표 스크린샷 분석 전문가야.
-첨부된 이미지(와이즈토토/배트맨, 오즈포탈, 오즈피디아 등)에서 경기 정보와 업체별 승/무/패(1/X/2) 배당을 모두 추출해줘.
+첨부된 이미지(와이즈토토/배트맨, 오즈포탈, 오즈피디아 등)에서 경기별로 배당을 정리해서 JSON 배열로만 출력해줘.
 
-대상 업체명(정확히 이 이름 사용): {bm_list_str}
+[와이즈토토(배트맨) 이미지 규칙]
+- 같은 경기(홈팀 : 원정팀)가 여러 줄로 나열되어 있어.
+- 핸디캡(H)이나 언오버(U), SUM 표시가 없는 첫 번째 줄이 '배트맨' 일반 승/무/패 배당이야.
+- 'H -1.0', 'H -2.0' 같은 줄이 있으면 handicap 필드에 "-1.0, -2.0"처럼 쉼표로 묶어줘.
+- 'U 2.5', 'U 3.5' 같은 줄이 있으면 ou 필드에 숫자(2.5 또는 3.5)를 넣어줘.
+- 'SUM' 줄은 무시해.
 
-반드시 아래 JSON 배열 형식으로만 응답해줘 (설명 문구 없이 순수 JSON만 출력):
+[대상 업체명 (정확히 이 이름 사용)]
+{bm_list_str}
+
+반드시 아래 JSON 배열 형식으로만 응답해 (설명 없이 순수 JSON만):
 [
   {{
-    "home": "홈팀명",
-    "away": "원정팀명",
-    "date": "YY.MM.DD (없으면 빈 문자열)",
-    "handicap": "-1.0 (없으면 빈 문자열)",
+    "league": "리그명 (예: PL, 라리가, 세리에A 등)",
+    "date": "YY.MM.DD (예: 26.12.22, 연도가 안 보이면 26으로)",
+    "home": "홈팀명 (한글)",
+    "away": "원정팀명 (한글)",
+    "handicap": "-1.0",
     "ou": 2.5,
     "odds": {{
-      "배트맨": [홈배당, 무배당, 원정배당],
-      "bet365": [홈배당, 무배당, 원정배당],
-      "stake": [홈배당, 무배당, 원정배당],
-      "10x10": [홈배당, 무배당, 원정배당]
+      "배트맨": [홈배당, 무배당, 원정배당]
     }}
   }}
 ]
-주의:
-- 이미지에 없는 업체는 odds에 넣지 마.
-- 배당 숫자는 소수점 숫자(float)로 적어줘.
-- 와이즈토토/배트맨 화면이면 업체명을 "배트맨"으로 넣어줘.
 """
-    response = client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=[prompt] + images,
-    )
-    raw_text = response.text.strip()
-    # 코드블록(```json ... ```) 제거
+    candidate_models = ["gemini-2.0-flash", "gemini-2.5-flash", "gemini-1.5-flash"]
+    last_err = None
+    raw_text = ""
+
+    for m_name in candidate_models:
+        try:
+            response = client.models.generate_content(
+                model=m_name,
+                contents=[prompt] + images,
+            )
+            raw_text = response.text.strip()
+            break
+        except Exception as e:
+            last_err = e
+            continue
+
+    if not raw_text:
+        raise RuntimeError(f"모든 Gemini 모델 호출 실패: {last_err}")
+
     match = re.search(r"\[.*\]", raw_text, re.DOTALL)
     if not match:
         raise ValueError("AI 응답에서 JSON 데이터를 찾지 못했습니다.")
     return json.loads(match.group(0))
 
 
+def _norm_team(name):
+    return re.sub(r"\s+", "", str(name)).lower()
+
+
 def save_df_to_scan_sheet(spreadsheet_id, df_checked, overseas_bookmakers):
-    """체크된 검토표 행들을 '라운드스캔' 시트 1행 헤더에 맞춰 안전하게 저장/덮어쓰기"""
     client = get_gspread_client()
     if not client:
         return 0, 0, "구글 시트 연결 실패"
@@ -185,7 +319,6 @@ def save_df_to_scan_sheet(spreadsheet_id, df_checked, overseas_bookmakers):
     header_row = [str(h).strip() for h in all_data[0]]
     end_col_letter = col_num_to_letter(len(header_row))
 
-    # 기존 (홈팀, 원정팀) -> 행 번호 매핑
     existing_map = {}
     for r_i, r_vals in enumerate(all_data[1:], start=2):
         if len(r_vals) >= 5:
@@ -199,7 +332,6 @@ def save_df_to_scan_sheet(spreadsheet_id, df_checked, overseas_bookmakers):
         if not home or not away:
             continue
 
-        # 시트 1행 헤더 순서에 맞춰 1:1 매핑
         out_row = []
         for h in header_row:
             if h == "핸디캡기준":
@@ -230,54 +362,67 @@ def save_df_to_scan_sheet(spreadsheet_id, df_checked, overseas_bookmakers):
 
 
 def render_auto_scanner(spreadsheet_id, overseas_bookmakers):
-    """2번 탭 상단에 들어갈 API + 스샷 AI + 임시 검토표 UI"""
     odds_api_key = st.secrets.get("ODDS_API_KEY", "")
     gemini_api_key = st.secrets.get("GEMINI_API_KEY", "")
+    existing_teams = get_existing_sheet_teams(spreadsheet_id)
 
     if "auto_scan_df" not in st.session_state:
         st.session_state.auto_scan_df = pd.DataFrame()
+    if "custom_team_map" not in st.session_state:
+        st.session_state.custom_team_map = {}
 
     c_api, c_ai = st.columns(2, gap="large")
 
-    # 1) The Odds API 7개사 일괄 수집
+    # 1) The Odds API 다중 리그 + 날짜 필터 수집
     with c_api:
         with st.container(border=True):
-            st.markdown("##### 1️⃣ The Odds API 해외 7개사 1클릭 수집")
-            st.caption("피나클 · 1xBet · 윌리엄힐 · 벳웨이 · Bwin · 유니벳 · 래드브록스 자동 수집")
-            c_l1, c_l2 = st.columns([2, 1])
-            sel_lg_name = c_l1.selectbox("수집할 리그 선택", list(ODDS_API_LEAGUES.keys()), key="auto_api_league")
-            auto_season = c_l2.text_input("시즌", value="25-26", key="auto_api_season")
+            st.markdown("##### 1️⃣ The Odds API 해외 7개사 일괄 수집 (다중 리그 · 날짜 컷)")
+            st.caption("원하는 리그를 여러 개 고르고 날짜 범위를 지정하면 한글 팀명으로 자동 변환해 불러옵니다.")
 
-            if st.button("📡 해외 7개사 배당 불러오기", type="primary", use_container_width=True, key="btn_fetch_odds_api"):
+            sel_leagues = st.multiselect(
+                "수집할 리그 선택 (복수 선택 가능)",
+                list(ODDS_API_LEAGUES.keys()),
+                default=["🏴󠁧󠁢󠁥󠁮󠁧󠁿 프리미어리그 (PL)", "🇪🇸 라리가 (라리가)"],
+                key="auto_api_leagues_multi",
+            )
+            c_d1, c_d2, c_d3 = st.columns([1.2, 1.2, 0.8])
+            today_d = date.today()
+            start_dt = c_d1.date_input("시작 날짜", value=today_d, key="auto_api_start_dt")
+            end_dt = c_d2.date_input("종료 날짜", value=today_d + timedelta(days=3), key="auto_api_end_dt")
+            auto_season = c_d3.text_input("시즌", value="26-27", key="auto_api_season")
+
+            if st.button("📡 선택한 리그·날짜 배당 불러오기", type="primary", use_container_width=True, key="btn_fetch_odds_api"):
                 if not odds_api_key:
                     st.error("Secrets에 `ODDS_API_KEY`가 등록되어 있지 않습니다.")
+                elif not sel_leagues:
+                    st.warning("리그를 1개 이상 선택해 주세요.")
                 else:
-                    sport_key, lg_label = ODDS_API_LEAGUES[sel_lg_name]
-                    with st.spinner(f"{sel_lg_name} 배당 불러오는 중..."):
-                        df_new, rem, err = fetch_odds_api_matches(
-                            odds_api_key, sport_key, lg_label, auto_season, overseas_bookmakers
+                    with st.spinner(f"{len(sel_leagues)}개 리그 배당 불러오는 중..."):
+                        df_new, rem, err = fetch_odds_api_multi(
+                            odds_api_key, sel_leagues, start_dt, end_dt, auto_season,
+                            overseas_bookmakers, existing_teams, st.session_state.custom_team_map
                         )
                     if err:
-                        st.error(err)
-                    elif df_new is None or df_new.empty:
-                        st.warning("현재 예정된 경기 배당이 없습니다.")
+                        st.warning(err)
+                    if df_new.empty:
+                        st.warning("선택한 날짜 범위에 예정된 경기 배당이 없습니다.")
                     else:
                         st.session_state.auto_scan_df = df_new
                         st.success(f"✅ {len(df_new)}경기 불러오기 완료! (남은 무료 API 횟수: {rem}회)")
 
-    # 2) AI 스크린샷 업로드 (배트맨 + 미지원 3개사 빈칸 채우기)
+    # 2) AI 스크린샷 업로드 (와이즈토토 + 미지원 3개사 자동 매칭)
     with c_ai:
         with st.container(border=True):
-            st.markdown("##### 2️⃣ 스샷 AI 자동 입력 (배트맨 + Bet365/Stake/10x10)")
-            st.caption("배당 화면을 캡처해 올리면 AI가 숫자를 읽어 아래 검토표의 빈칸을 채워줍니다.")
+            st.markdown("##### 2️⃣ 스샷 AI 자동 입력 (와이즈토토 + Bet365/Stake/10x10)")
+            st.caption("와이즈토토 목록 스샷을 올리면 아래 검토표의 해당 경기를 찾아 배트맨 배당·핸디·언오버를 자동 채워줍니다.")
 
             df_cur = st.session_state.auto_scan_df
-            target_options = ["➕ 신규 행으로 추가 / 팀명 자동 매칭"]
+            target_options = ["🔄 자동 매칭 (팀명으로 기존 표에 빈칸 채우기 / 없으면 신규 추가)"]
             if not df_cur.empty:
                 for idx, r in df_cur.iterrows():
                     target_options.append(f"#{idx + 1} {r['홈팀']} vs {r['원정팀']}")
 
-            sel_target = st.selectbox("스샷 배당을 채워 넣을 경기 선택", target_options, key="auto_ai_target")
+            sel_target = st.selectbox("스샷 배당 반영 방식", target_options, key="auto_ai_target")
             up_files = st.file_uploader(
                 "배당 스크린샷 업로드 (여러 장 가능)",
                 type=["png", "jpg", "jpeg", "webp"],
@@ -297,58 +442,115 @@ def render_auto_scanner(spreadsheet_id, overseas_bookmakers):
                             df_work = st.session_state.auto_scan_df.copy()
 
                             if sel_target.startswith("#") and not df_work.empty:
-                                # 특정 행 지정 채우기
                                 target_idx = int(sel_target.split(" ")[0].replace("#", "")) - 1
                                 for item in extracted:
                                     for bm_name, vals in item.get("odds", {}).items():
-                                        if isinstance(vals, list) and len(vals) == 3:
-                                            col_h, col_d, col_a = f"{bm_name}_홈", f"{bm_name}_무", f"{bm_name}_원"
-                                            if col_h in df_work.columns:
-                                                df_work.at[target_idx, col_h] = float(vals[0])
-                                                df_work.at[target_idx, col_d] = float(vals[1])
-                                                df_work.at[target_idx, col_a] = float(vals[2])
+                                        if isinstance(vals, list) and len(vals) == 3 and f"{bm_name}_홈" in df_work.columns:
+                                            df_work.at[target_idx, f"{bm_name}_홈"] = float(vals[0])
+                                            df_work.at[target_idx, f"{bm_name}_무"] = float(vals[1])
+                                            df_work.at[target_idx, f"{bm_name}_원"] = float(vals[2])
                                     if item.get("handicap"):
                                         df_work.at[target_idx, "핸디캡기준"] = str(item["handicap"])
                                     if item.get("ou"):
                                         df_work.at[target_idx, "언오버기준"] = float(item["ou"])
                             else:
-                                # 신규 행으로 추가
                                 new_rows = []
                                 for item in extracted:
-                                    r_dict = {
-                                        "저장": True,
-                                        "시즌": auto_season,
-                                        "리그명": ODDS_API_LEAGUES[sel_lg_name][1],
-                                        "경기날짜": item.get("date", ""),
-                                        "홈팀": item.get("home", ""),
-                                        "원정팀": item.get("away", ""),
-                                        "배트맨_홈": 0.0, "배트맨_무": 0.0, "배트맨_원": 0.0,
-                                        "핸디캡기준": str(item.get("handicap", "-1.0") or "-1.0"),
-                                        "언오버기준": float(item.get("ou", 2.5) or 2.5),
-                                    }
-                                    for obm in overseas_bookmakers:
-                                        r_dict[f"{obm}_홈"] = 0.0
-                                        r_dict[f"{obm}_무"] = 0.0
-                                        r_dict[f"{obm}_원"] = 0.0
-                                    for bm_name, vals in item.get("odds", {}).items():
-                                        if isinstance(vals, list) and len(vals) == 3 and f"{bm_name}_홈" in r_dict:
-                                            r_dict[f"{bm_name}_홈"] = float(vals[0])
-                                            r_dict[f"{bm_name}_무"] = float(vals[1])
-                                            r_dict[f"{bm_name}_원"] = float(vals[2])
-                                    new_rows.append(r_dict)
+                                    ex_h = _norm_team(item.get("home", ""))
+                                    ex_a = _norm_team(item.get("away", ""))
+                                    found_idx = None
+                                    if not df_work.empty and ex_h and ex_a:
+                                        for r_i, r_row in df_work.iterrows():
+                                            rh = _norm_team(r_row["홈팀"])
+                                            ra = _norm_team(r_row["원정팀"])
+                                            if (ex_h in rh or rh in ex_h) and (ex_a in ra or ra in ex_a):
+                                                found_idx = r_i
+                                                break
+
+                                    if found_idx is not None:
+                                        for bm_name, vals in item.get("odds", {}).items():
+                                            if isinstance(vals, list) and len(vals) == 3 and f"{bm_name}_홈" in df_work.columns:
+                                                df_work.at[found_idx, f"{bm_name}_홈"] = float(vals[0])
+                                                df_work.at[found_idx, f"{bm_name}_무"] = float(vals[1])
+                                                df_work.at[found_idx, f"{bm_name}_원"] = float(vals[2])
+                                        if item.get("handicap"):
+                                            df_work.at[found_idx, "핸디캡기준"] = str(item["handicap"])
+                                        if item.get("ou"):
+                                            df_work.at[found_idx, "언오버기준"] = float(item["ou"])
+                                    else:
+                                        lg_raw = str(item.get("league", "")).strip()
+                                        if lg_raw.upper() == "EPL":
+                                            lg_raw = "PL"
+                                        h_name = str(item.get("home", "")).strip()
+                                        a_name = str(item.get("away", "")).strip()
+                                        r_dict = {
+                                            "저장": True,
+                                            "팀명체크": check_team_status(h_name, a_name, existing_teams),
+                                            "시즌": auto_season,
+                                            "리그명": lg_raw or "기타",
+                                            "경기날짜": item.get("date", ""),
+                                            "홈팀": h_name,
+                                            "원정팀": a_name,
+                                            "배트맨_홈": 0.0, "배트맨_무": 0.0, "배트맨_원": 0.0,
+                                            "핸디캡기준": str(item.get("handicap", "-1.0") or "-1.0"),
+                                            "언오버기준": float(item.get("ou", 2.5) or 2.5),
+                                        }
+                                        for obm in overseas_bookmakers:
+                                            r_dict[f"{obm}_홈"] = 0.0
+                                            r_dict[f"{obm}_무"] = 0.0
+                                            r_dict[f"{obm}_원"] = 0.0
+                                        for bm_name, vals in item.get("odds", {}).items():
+                                            if isinstance(vals, list) and len(vals) == 3 and f"{bm_name}_홈" in r_dict:
+                                                r_dict[f"{bm_name}_홈"] = float(vals[0])
+                                                r_dict[f"{bm_name}_무"] = float(vals[1])
+                                                r_dict[f"{bm_name}_원"] = float(vals[2])
+                                        new_rows.append(r_dict)
+
                                 if new_rows:
                                     df_work = pd.concat([df_work, pd.DataFrame(new_rows)], ignore_index=True)
 
                             st.session_state.auto_scan_df = df_work
-                            st.success(f"🎉 스샷 분석 완료! ({len(extracted)}건 반영됨) 아래 검토표에서 확인해 주세요.")
+                            st.success(f"🎉 스샷 분석 완료! (총 {len(extracted)}경기 인식) 아래 검토표에서 확인해 주세요.")
                             st.rerun()
                         except Exception as e:
                             st.error(f"AI 분석 오류: {e}")
 
-    # 3) 임시 검토표 (확인·수정 후 체크한 경기만 구글 시트 저장)
+    # 3) 임시 검토표 + 자동번역 팀명 일괄 수정
     if not st.session_state.auto_scan_df.empty:
-        st.markdown("##### 3️⃣ 임시 검토표 (팀명 한글 수정 및 배당 확인 후 체크한 경기만 저장)")
-        st.caption("💡 셀을 더블클릭해 팀명(영문➔한글)이나 배당을 바로 고칠 수 있습니다. 저장할 경기만 맨 앞 `저장` 체크박스를 켜두세요.")
+        st.markdown("##### 3️⃣ 임시 검토표 (팀명·배당 확인 및 직접 수정 후 체크한 경기만 저장)")
+        st.caption("💡 `팀명체크`에 `⚠️ 확인`이 뜬 팀은 내 구글 시트 기존 팀명과 다르다는 뜻입니다. 아래 표에서 `홈팀`/`원정팀` 셀을 더블클릭해 직접 고치거나, 바로 아래 일괄 수정창을 이용하세요.")
+
+        # 자동번역 팀명 일괄 수정기
+        with st.expander("✏️ 자동번역 팀명 내 시트 기준으로 일괄 수정하기 (선택)", expanded=False):
+            cur_teams = sorted(
+                set(st.session_state.auto_scan_df["홈팀"].astype(str).str.strip())
+                | set(st.session_state.auto_scan_df["원정팀"].astype(str).str.strip())
+            )
+            c_tm1, c_tm2, c_tm3 = st.columns([1.5, 1.5, 1])
+            old_tm = c_tm1.selectbox("바꿀 팀명 (현재 검토표)", cur_teams, key="auto_fix_old_tm")
+            sheet_tm_list = sorted(existing_teams)
+            new_tm_sel = c_tm2.selectbox(
+                "내 시트 기존 팀명에서 선택 (또는 직접 입력)",
+                options=sheet_tm_list,
+                index=None,
+                placeholder="기존 시트 팀명 검색 또는 직접 입력",
+                accept_new_options=True,
+                key="auto_fix_new_tm",
+            )
+            if c_tm3.button("🔄 팀명 일괄 변경", use_container_width=True, key="btn_apply_team_rename"):
+                if new_tm_sel and str(new_tm_sel).strip():
+                    new_name = str(new_tm_sel).strip()
+                    df_fix = st.session_state.auto_scan_df.copy()
+                    df_fix["홈팀"] = df_fix["홈팀"].replace(old_tm, new_name)
+                    df_fix["원정팀"] = df_fix["원정팀"].replace(old_tm, new_name)
+                    df_fix["팀명체크"] = [
+                        check_team_status(r["홈팀"], r["원정팀"], existing_teams)
+                        for _, r in df_fix.iterrows()
+                    ]
+                    st.session_state.auto_scan_df = df_fix
+                    st.session_state.custom_team_map[old_tm] = new_name
+                    st.success(f"✅ `{old_tm}` ➔ `{new_name}` 변경 완료!")
+                    st.rerun()
 
         edited_df = st.data_editor(
             st.session_state.auto_scan_df,
