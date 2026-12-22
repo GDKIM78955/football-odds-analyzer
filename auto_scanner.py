@@ -1,4 +1,5 @@
 # ==================== PART 1 시작 ====================
+import concurrent.futures
 import streamlit as st
 import pandas as pd
 import requests
@@ -279,7 +280,7 @@ def _encode_image_fast(uploaded_file):
 
 @st.cache_data(ttl=600, show_spinner=False)
 def _get_available_gemini_models(gemini_api_key):
-    """현재 API 키에서 실제 호출 가능한 최신 Gemini 모델 목록을 REST로 빠르게 조회"""
+    """현재 API 키에서 실제 호출 가능한 안정적인 Gemini Flash 모델 우선 조회 (omni 제외)"""
     url = f"https://generativelanguage.googleapis.com/v1beta/models?key={gemini_api_key}"
     models = []
     try:
@@ -292,24 +293,183 @@ def _get_available_gemini_models(gemini_api_key):
                     continue
                 low = name.lower()
                 if "gemini" in low and not any(
-                    x in low for x in ["tts", "image", "audio", "embedding", "live", "aqa", "robotics", "computer"]
+                    x in low for x in [
+                        "omni", "tts", "image", "audio", "embedding",
+                        "live", "aqa", "robotics", "computer", "veo", "lyria"
+                    ]
                 ):
                     models.append(name)
     except Exception:
         pass
 
-    flash_models = sorted([m for m in models if "flash" in m.lower()], reverse=True)
-    other_models = sorted([m for m in models if "flash" not in m.lower()], reverse=True)
-    result = flash_models + other_models
+    preferred = [
+        "gemini-flash-latest",
+        "gemini-2.5-flash",
+        "gemini-3-flash-preview",
+        "gemini-2.5-flash-lite",
+        "gemini-flash-lite-latest",
+        "gemini-2.0-flash",
+    ]
+    result = [m for m in preferred if m in models]
 
-    for fb in ["gemini-flash-latest", "gemini-3-flash-preview", "gemini-3.0-flash"]:
+    rest_flash_stable = sorted(
+        [m for m in models if m not in result and "flash" in m.lower() and "preview" not in m.lower() and "exp" not in m.lower()],
+        reverse=True,
+    )
+    rest_flash_other = sorted(
+        [m for m in models if m not in result and m not in rest_flash_stable and "flash" in m.lower()],
+        reverse=True,
+    )
+    rest_other = sorted(
+        [m for m in models if m not in result and "flash" not in m.lower()],
+        reverse=True,
+    )
+    result.extend(rest_flash_stable + rest_flash_other + rest_other)
+
+    for fb in preferred:
         if fb not in result:
             result.append(fb)
     return result
 
 
+def get_ordered_gemini_models(gemini_api_key):
+    """테스트로 선택된 모델(및 통과한 빠른 모델)을 최우선 배치한 호출 순서 반환"""
+    base = _get_available_gemini_models(gemini_api_key)
+    ordered = []
+
+    sel = str(st.session_state.get("selected_gemini_model", "") or "").strip()
+    if sel:
+        ordered.append(sel)
+
+    test_res = st.session_state.get("gemini_test_results") or []
+    for r in test_res:
+        if r.get("사용가능") and r.get("모델명") not in ordered:
+            ordered.append(r["모델명"])
+
+    for m in base:
+        if m not in ordered:
+            ordered.append(m)
+    return ordered
+
+
+def _probe_single_gemini_model(gemini_api_key, model_name, timeout=10):
+    """단일 Gemini 모델에 짧은 테스트 신호를 보내 응답 가능 여부와 속도(초) 측정"""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={gemini_api_key}"
+    payload = {
+        "contents": [{"parts": [{"text": "OK"}]}],
+        "generationConfig": {"maxOutputTokens": 4, "temperature": 0.0},
+    }
+    t0 = time.perf_counter()
+    try:
+        resp = requests.post(url, json=payload, timeout=timeout)
+        elapsed = round(time.perf_counter() - t0, 2)
+        if resp.status_code == 200:
+            cands = resp.json().get("candidates") or []
+            if cands:
+                return {"모델명": model_name, "상태": "✅ 사용가능", "응답속도(초)": elapsed, "사용가능": True, "비고": "정상 응답"}
+            return {"모델명": model_name, "상태": "⚠️ 빈 응답", "응답속도(초)": elapsed, "사용가능": False, "비고": "응답 비어 있음"}
+        elif resp.status_code == 429:
+            return {"모델명": model_name, "상태": "❌ 429 한도초과", "응답속도(초)": elapsed, "사용가능": False, "비고": "무료/일일 할당량 초과"}
+        elif resp.status_code == 503:
+            return {"모델명": model_name, "상태": "⏳ 503 혼잡", "응답속도(초)": elapsed, "사용가능": False, "비고": "서버 일시 혼잡"}
+        elif resp.status_code == 404:
+            return {"모델명": model_name, "상태": "❌ 404 미지원", "응답속도(초)": elapsed, "사용가능": False, "비고": "지원 종료/없음"}
+        else:
+            return {"모델명": model_name, "상태": f"❌ 오류({resp.status_code})", "응답속도(초)": elapsed, "사용가능": False, "비고": resp.text[:60]}
+    except requests.exceptions.Timeout:
+        return {"모델명": model_name, "상태": "⏳ 시간초과", "응답속도(초)": round(time.perf_counter() - t0, 2), "사용가능": False, "비고": f"{timeout}초 초과"}
+    except Exception as e:
+        return {"모델명": model_name, "상태": "❌ 연결오류", "응답속도(초)": round(time.perf_counter() - t0, 2), "사용가능": False, "비고": str(e)[:60]}
+
+
+def render_gemini_model_tester(key_prefix="main"):
+    """접이식 AI 모델 속도 테스트 & 자동 선택 바 (앱 전체 스샷 AI 공용)"""
+    gemini_api_key = st.secrets.get("GEMINI_API_KEY", "")
+    cur_model = str(st.session_state.get("selected_gemini_model", "") or "").strip()
+    exp_label = (
+        f"🤖 AI 모델 연결 테스트 & 자동 선택 (현재 적용: {cur_model})"
+        if cur_model
+        else "🤖 AI 모델 연결 테스트 & 자동 선택 (현재: 자동 우선순위)"
+    )
+    open_flag = bool(st.session_state.pop(f"{key_prefix}_gemini_tester_open", False))
+    msg_key = f"{key_prefix}_gemini_tester_msg"
+
+    with st.expander(exp_label, expanded=open_flag):
+        st.caption("스샷 AI 사용 전에 1번만 눌러두면, 사용 가능한 모델 속도를 2~3초 만에 측정해 가장 빠른 모델로 자동 지정합니다. (와이즈토토·오즈포탈·풋몹 공용)")
+
+        if not gemini_api_key:
+            st.error("Secrets에 `GEMINI_API_KEY`가 등록되어 있지 않습니다.")
+            return
+
+        c_t1, c_t2 = st.columns([1.4, 1.6])
+        with c_t1:
+            if st.button("⚡ 사용 가능한 AI 모델 테스트 & 자동 선택", type="primary", use_container_width=True, key=f"{key_prefix}_btn_test_gemini"):
+                candidates = _get_available_gemini_models(gemini_api_key)[:8]
+                with st.spinner(f"AI 모델 {len(candidates)}개 응답 속도 테스트 중..."):
+                    results = []
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=len(candidates)) as ex:
+                        futs = {ex.submit(_probe_single_gemini_model, gemini_api_key, m, 10): m for m in candidates}
+                        for fut in concurrent.futures.as_completed(futs):
+                            results.append(fut.result())
+
+                    results.sort(key=lambda r: (0 if r["사용가능"] else 1, r["응답속도(초)"]))
+                    st.session_state["gemini_test_results"] = results
+                    ok_list = [r for r in results if r["사용가능"]]
+
+                    for k in list(st.session_state.keys()):
+                        if k.endswith("_sel_gemini_model"):
+                            st.session_state.pop(k, None)
+
+                    if ok_list:
+                        fastest = ok_list[0]["모델명"]
+                        fast_sec = ok_list[0]["응답속도(초)"]
+                        st.session_state["selected_gemini_model"] = fastest
+                        st.session_state[msg_key] = ("success", f"✅ {len(ok_list)}/{len(results)}개 모델 정상! 가장 빠른 `{fastest}` ({fast_sec}초) 자동 선택 완료.")
+                    else:
+                        st.session_state["selected_gemini_model"] = ""
+                        st.session_state[msg_key] = ("error", "❌ 현재 응답 가능한 모델이 없습니다. 잠시 후 다시 테스트해 주세요.")
+
+                    st.session_state[f"{key_prefix}_gemini_tester_open"] = True
+                    st.rerun()
+
+        with c_t2:
+            all_cands = get_ordered_gemini_models(gemini_api_key)[:10]
+            opts = ["자동 (우선순위 순차 시도)"] + all_cands
+            cur_idx = opts.index(cur_model) if cur_model in opts else 0
+            w_key = f"{key_prefix}_sel_gemini_model"
+
+            def _on_pick_model():
+                picked = st.session_state.get(w_key, "")
+                st.session_state["selected_gemini_model"] = "" if picked == "자동 (우선순위 순차 시도)" else picked
+                for k in list(st.session_state.keys()):
+                    if k.endswith("_sel_gemini_model") and k != w_key:
+                        st.session_state.pop(k, None)
+                st.session_state[f"{key_prefix}_gemini_tester_open"] = True
+
+            st.selectbox(
+                "직접 모델 선택 (테스트 시 자동 선택됨)",
+                options=opts,
+                index=cur_idx,
+                key=w_key,
+                on_change=_on_pick_model,
+                label_visibility="collapsed",
+            )
+
+        if msg_key in st.session_state:
+            lv, txt = st.session_state.pop(msg_key)
+            if lv == "success":
+                st.success(txt)
+            else:
+                st.error(txt)
+
+        test_res = st.session_state.get("gemini_test_results")
+        if test_res:
+            df_res = pd.DataFrame(test_res)[["모델명", "상태", "응답속도(초)", "비고"]]
+            st.dataframe(df_res, use_container_width=True, hide_index=True)
+
+
 def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers):
-    """Gemini REST API 직접 호출 (JSON 강제 출력 + thought 파트 제외 + 45초 타임아웃)"""
+    """Gemini REST API 직접 호출 (선택 모델 최우선 + JSON 강제 출력 + thought 파트 제외 + 45초 타임아웃)"""
     bm_list_str = ", ".join(["배트맨"] + overseas_bookmakers)
     prompt = f"""
 너는 축구 배당표 스크린샷 분석 전문가야.
@@ -366,11 +526,11 @@ def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers
         },
     }
 
-    candidate_models = _get_available_gemini_models(gemini_api_key)
+    candidate_models = get_ordered_gemini_models(gemini_api_key)
     errors = []
     raw_text = ""
 
-    for m_name in candidate_models[:4]:
+    for m_name in candidate_models[:8]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={gemini_api_key}"
         try:
             resp = requests.post(url, json=payload_json, timeout=45)
@@ -494,6 +654,8 @@ def render_auto_scanner(spreadsheet_id, overseas_bookmakers):
         st.session_state.auto_scan_df = pd.DataFrame()
     if "custom_team_map" not in st.session_state:
         st.session_state.custom_team_map = {}
+
+    render_gemini_model_tester(key_prefix="auto_scan")
 
     c_api, c_ai = st.columns(2, gap="large")
 
