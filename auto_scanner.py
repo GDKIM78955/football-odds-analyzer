@@ -280,7 +280,7 @@ def _encode_image_fast(uploaded_file):
 
 @st.cache_data(ttl=600, show_spinner=False)
 def _get_available_gemini_models(gemini_api_key):
-    """현재 API 키에서 실제 호출 가능한 안정적인 Gemini Flash 모델 우선 조회 (omni 제외)"""
+    """현재 API 키에서 실제 호출 가능한 전체 Gemini 모델 조회 (음성/임베딩 등 제외)"""
     url = f"https://generativelanguage.googleapis.com/v1beta/models?key={gemini_api_key}"
     models = []
     try:
@@ -294,7 +294,7 @@ def _get_available_gemini_models(gemini_api_key):
                 low = name.lower()
                 if "gemini" in low and not any(
                     x in low for x in [
-                        "omni", "tts", "image", "audio", "embedding",
+                        "tts", "image", "audio", "embedding",
                         "live", "aqa", "robotics", "computer", "veo", "lyria"
                     ]
                 ):
@@ -303,28 +303,29 @@ def _get_available_gemini_models(gemini_api_key):
         pass
 
     preferred = [
-        "gemini-flash-latest",
         "gemini-2.5-flash",
-        "gemini-3-flash-preview",
+        "gemini-flash-latest",
         "gemini-2.5-flash-lite",
         "gemini-flash-lite-latest",
+        "gemini-3-flash-preview",
         "gemini-2.0-flash",
+        "gemini-2.5-pro",
     ]
     result = [m for m in preferred if m in models]
 
-    rest_flash_stable = sorted(
-        [m for m in models if m not in result and "flash" in m.lower() and "preview" not in m.lower() and "exp" not in m.lower()],
+    rest_non_omni = sorted(
+        [m for m in models if m not in result and "omni" not in m.lower() and "flash" in m.lower()],
         reverse=True,
     )
-    rest_flash_other = sorted(
-        [m for m in models if m not in result and m not in rest_flash_stable and "flash" in m.lower()],
+    rest_pro = sorted(
+        [m for m in models if m not in result and m not in rest_non_omni and "omni" not in m.lower()],
         reverse=True,
     )
-    rest_other = sorted(
-        [m for m in models if m not in result and "flash" not in m.lower()],
+    rest_omni = sorted(
+        [m for m in models if m not in result and "omni" in m.lower()],
         reverse=True,
     )
-    result.extend(rest_flash_stable + rest_flash_other + rest_other)
+    result.extend(rest_non_omni + rest_pro + rest_omni)
 
     for fb in preferred:
         if fb not in result:
@@ -334,7 +335,7 @@ def _get_available_gemini_models(gemini_api_key):
 
 def get_ordered_gemini_models(gemini_api_key):
     """테스트로 선택된 모델(및 통과한 빠른 모델)을 최우선 배치한 호출 순서 반환"""
-    base = _get_available_gemini_models(gemini_api_key)
+    base = [m for m in _get_available_gemini_models(gemini_api_key) if "omni" not in m.lower()]
     ordered = []
 
     sel = str(st.session_state.get("selected_gemini_model", "") or "").strip()
@@ -383,7 +384,7 @@ def _probe_single_gemini_model(gemini_api_key, model_name, timeout=10):
 
 
 def render_gemini_model_tester(key_prefix="main"):
-    """접이식 AI 모델 속도 테스트 & 자동 선택 바 (앱 전체 스샷 AI 공용)"""
+    """접이식 AI 모델 속도 테스트 & 자동 선택 바 (최대 20개 모델 병렬 테스트, 앱 전체 공용)"""
     gemini_api_key = st.secrets.get("GEMINI_API_KEY", "")
     cur_model = str(st.session_state.get("selected_gemini_model", "") or "").strip()
     exp_label = (
@@ -395,7 +396,7 @@ def render_gemini_model_tester(key_prefix="main"):
     msg_key = f"{key_prefix}_gemini_tester_msg"
 
     with st.expander(exp_label, expanded=open_flag):
-        st.caption("스샷 AI 사용 전에 1번만 눌러두면, 사용 가능한 모델 속도를 2~3초 만에 측정해 가장 빠른 모델로 자동 지정합니다. (와이즈토토·오즈포탈·풋몹 공용)")
+        st.caption("스샷 AI 사용 전에 1번만 눌러두면, 현재 API 키에서 사용 가능한 모든 Gemini 모델(최대 20개) 속도를 동시 측정해 가장 빠른 모델로 자동 지정합니다.")
 
         if not gemini_api_key:
             st.error("Secrets에 `GEMINI_API_KEY`가 등록되어 있지 않습니다.")
@@ -403,11 +404,11 @@ def render_gemini_model_tester(key_prefix="main"):
 
         c_t1, c_t2 = st.columns([1.4, 1.6])
         with c_t1:
-            if st.button("⚡ 사용 가능한 AI 모델 테스트 & 자동 선택", type="primary", use_container_width=True, key=f"{key_prefix}_btn_test_gemini"):
-                candidates = _get_available_gemini_models(gemini_api_key)[:8]
-                with st.spinner(f"AI 모델 {len(candidates)}개 응답 속도 테스트 중..."):
+            if st.button("⚡ 사용 가능한 AI 모델 전체 테스트 & 자동 선택", type="primary", use_container_width=True, key=f"{key_prefix}_btn_test_gemini"):
+                candidates = _get_available_gemini_models(gemini_api_key)[:20]
+                with st.spinner(f"AI 모델 {len(candidates)}개 응답 속도 병렬 테스트 중..."):
                     results = []
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=len(candidates)) as ex:
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(10, max(1, len(candidates)))) as ex:
                         futs = {ex.submit(_probe_single_gemini_model, gemini_api_key, m, 10): m for m in candidates}
                         for fut in concurrent.futures.as_completed(futs):
                             results.append(fut.result())
@@ -433,7 +434,7 @@ def render_gemini_model_tester(key_prefix="main"):
                     st.rerun()
 
         with c_t2:
-            all_cands = get_ordered_gemini_models(gemini_api_key)[:10]
+            all_cands = get_ordered_gemini_models(gemini_api_key)[:20]
             opts = ["자동 (우선순위 순차 시도)"] + all_cands
             cur_idx = opts.index(cur_model) if cur_model in opts else 0
             w_key = f"{key_prefix}_sel_gemini_model"
@@ -468,37 +469,69 @@ def render_gemini_model_tester(key_prefix="main"):
             st.dataframe(df_res, use_container_width=True, hide_index=True)
 
 
+def _parse_json_array_robust(raw_text):
+    """완전한 JSON 배열 파싱 + 응답이 중간에 잘렸을 때도 완성된 경기 객체 복구"""
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", str(raw_text).strip(), flags=re.IGNORECASE)
+
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            list_vals = [v for v in parsed.values() if isinstance(v, list)]
+            return (list_vals[0] if list_vals else [parsed]), False
+        if isinstance(parsed, list):
+            return parsed, False
+    except Exception:
+        pass
+
+    m_arr = re.search(r"\[.*\]", cleaned, re.DOTALL)
+    if m_arr:
+        try:
+            parsed = json.loads(m_arr.group(0))
+            if isinstance(parsed, list):
+                return parsed, False
+        except Exception:
+            pass
+
+    decoder = json.JSONDecoder()
+    recovered = []
+    pos = 0
+    n = len(cleaned)
+    while pos < n:
+        idx = cleaned.find("{", pos)
+        if idx == -1:
+            break
+        try:
+            obj, end_idx = decoder.raw_decode(cleaned, idx)
+            if isinstance(obj, dict) and ("home" in obj or "odds" in obj):
+                recovered.append(obj)
+            pos = end_idx
+        except Exception:
+            pos = idx + 1
+
+    if recovered:
+        return recovered, True
+    return None, False
+
+
 def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers):
-    """Gemini REST API 직접 호출 (선택 모델 최우선 + JSON 강제 출력 + thought 파트 제외 + 45초 타임아웃)"""
+    """Gemini REST API 직접 호출 (추론 최소화 + 32K 출력 한도 + 잘린 JSON 자동 복구)"""
     bm_list_str = ", ".join(["배트맨"] + overseas_bookmakers)
     prompt = f"""
 너는 축구 배당표 스크린샷 분석 전문가야.
-첨부된 이미지(와이즈토토/배트맨, 오즈포탈, 오즈피디아 등)에서 경기별로 배당을 정리해서 JSON 배열로만 출력해줘.
+첨부된 이미지(와이즈토토/배트맨, 오즈포탈, 오즈피디아 등)에서 경기별로 배당을 정리해서 공백/줄바꿈 없는 압축 JSON 배열로만 출력해줘.
 
 [와이즈토토(배트맨) 이미지 규칙]
 - 같은 경기(홈팀 : 원정팀)가 여러 줄로 나열되어 있어.
 - 핸디캡(H)이나 언오버(U), SUM 표시가 없는 첫 번째 줄이 '배트맨' 일반 승/무/패 배당이야.
-- 'H -1.0', 'H -2.0' 같은 줄이 있으면 handicap 필드에 "-1.0, -2.0"처럼 쉼표로 묶어줘.
-- 'U 2.5', 'U 3.5' 같은 줄이 있으면 ou 필드에 숫자(2.5 또는 3.5)를 넣어줘.
+- 'H -1.0', 'H -2.0' 같은 줄이 있으면 handicap 필드에 "-1.0, -2.0"처럼 쉼표로 묶어줘. 없으면 null.
+- 'U 2.5', 'U 3.5' 같은 줄이 있으면 ou 필드에 숫자(2.5 또는 3.5)를 넣어줘. 없으면 null.
 - 'SUM' 줄은 무시해.
 
 [대상 업체명 (정확히 이 이름 사용)]
 {bm_list_str}
 
-반드시 아래 JSON 배열 형식으로만 응답해 (설명 없이 순수 JSON만):
-[
-  {{
-    "league": "리그명 (예: PL, 챔피언십, 라리가, 분데스리가, 세리에A, 에레디비시, 포르투갈1부, 튀르키예1부, 벨기에1부, UCL, UEL, UECL 등)",
-    "date": "YY.MM.DD (예: 26.12.22, 연도가 안 보이면 26으로)",
-    "home": "홈팀명 (한글)",
-    "away": "원정팀명 (한글)",
-    "handicap": "-1.0",
-    "ou": 2.5,
-    "odds": {{
-      "배트맨": [홈배당, 무배당, 원정배당]
-    }}
-  }}
-]
+반드시 아래 JSON 배열 형식으로만 응답해 (설명·줄바꿈 최소화):
+[{{"league":"PL","date":"26.12.22","home":"홈팀명","away":"원정팀명","handicap":"-1.0","ou":2.5,"odds":{{"배트맨":[1.80,3.40,4.10]}}}}]
 """
     parts = [{"text": prompt}]
     for f in uploaded_files:
@@ -510,11 +543,20 @@ def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers
             }
         })
 
+    payload_fast = {
+        "contents": [{"parts": parts}],
+        "generationConfig": {
+            "temperature": 0.1,
+            "maxOutputTokens": 32768,
+            "responseMimeType": "application/json",
+            "thinkingConfig": {"thinkingBudget": 0},
+        },
+    }
     payload_json = {
         "contents": [{"parts": parts}],
         "generationConfig": {
             "temperature": 0.1,
-            "maxOutputTokens": 8192,
+            "maxOutputTokens": 16384,
             "responseMimeType": "application/json",
         },
     }
@@ -528,61 +570,48 @@ def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers
 
     candidate_models = get_ordered_gemini_models(gemini_api_key)
     errors = []
-    raw_text = ""
+    best_partial = None
 
-    for m_name in candidate_models[:8]:
+    for m_name in candidate_models[:10]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={gemini_api_key}"
         try:
-            resp = requests.post(url, json=payload_json, timeout=45)
+            resp = requests.post(url, json=payload_fast, timeout=50)
             if resp.status_code == 400:
-                resp = requests.post(url, json=payload_plain, timeout=45)
+                resp = requests.post(url, json=payload_json, timeout=50)
+            if resp.status_code == 400:
+                resp = requests.post(url, json=payload_plain, timeout=50)
+
             if resp.status_code == 200:
                 data = resp.json()
                 cands = data.get("candidates") or []
                 if cands:
+                    finish_reason = cands[0].get("finishReason", "")
                     resp_parts = (cands[0].get("content") or {}).get("parts", [])
                     chunks = [p.get("text", "") for p in resp_parts if p.get("text") and not p.get("thought")]
                     if not chunks:
                         chunks = [p.get("text", "") for p in resp_parts if p.get("text")]
                     raw_text = "\n".join(chunks).strip()
                     if raw_text:
-                        break
+                        parsed, was_truncated = _parse_json_array_robust(raw_text)
+                        if parsed and not was_truncated:
+                            return parsed
+                        if parsed and was_truncated:
+                            if best_partial is None or len(parsed) > len(best_partial):
+                                best_partial = parsed
+                            errors.append(f"[{m_name}] 응답 중간 잘림({finish_reason}, {len(parsed)}경기 부분복구)")
+                            continue
+                        errors.append(f"[{m_name}] JSON 파싱실패({finish_reason}): {raw_text[:120]}")
+                        continue
                 errors.append(f"[{m_name}] 빈 응답")
             else:
-                errors.append(f"[{m_name}] HTTP {resp.status_code}: {resp.text[:150]}")
+                errors.append(f"[{m_name}] HTTP {resp.status_code}: {resp.text[:120]}")
         except Exception as e:
             errors.append(f"[{m_name}] {e}")
 
-    if not raw_text:
-        raise RuntimeError(" / ".join(errors))
+    if best_partial:
+        return best_partial
 
-    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.IGNORECASE)
-    parsed = None
-    try:
-        parsed = json.loads(cleaned)
-    except Exception:
-        m_arr = re.search(r"\[.*\]", cleaned, re.DOTALL)
-        if m_arr:
-            try:
-                parsed = json.loads(m_arr.group(0))
-            except Exception:
-                pass
-        if parsed is None:
-            m_obj = re.search(r"\{.*\}", cleaned, re.DOTALL)
-            if m_obj:
-                try:
-                    parsed = json.loads(m_obj.group(0))
-                except Exception:
-                    pass
-
-    if isinstance(parsed, dict):
-        list_vals = [v for v in parsed.values() if isinstance(v, list)]
-        parsed = list_vals[0] if list_vals else [parsed]
-
-    if not isinstance(parsed, list):
-        preview = cleaned[:250].replace("\n", " ")
-        raise ValueError(f"AI 응답에서 JSON 데이터를 찾지 못했습니다. (응답 일부: {preview})")
-    return parsed
+    raise RuntimeError(" / ".join(errors))
 # ==================== PART 1 끝 (엔터 1번 후 PART 2 붙여넣기) ====================
 # ==================== PART 2 시작 ====================
 def _norm_team(name):
@@ -728,18 +757,25 @@ def render_auto_scanner(spreadsheet_id, overseas_bookmakers):
                             df_work = st.session_state.auto_scan_df.copy()
 
                             def _fill_row_api_first(df_t, r_i, item):
-                                for bm_name, vals in item.get("odds", {}).items():
+                                for bm_name, vals in (item.get("odds") or {}).items():
                                     if isinstance(vals, list) and len(vals) == 3 and f"{bm_name}_홈" in df_t.columns:
+                                        try:
+                                            v0, v1, v2 = float(vals[0] or 0.0), float(vals[1] or 0.0), float(vals[2] or 0.0)
+                                        except Exception:
+                                            continue
                                         cur_h = float(df_t.at[r_i, f"{bm_name}_홈"] or 0.0)
                                         # 배트맨은 항상 반영, 해외 업체는 비어 있을 때만(API 우선) 반영
                                         if bm_name == "배트맨" or cur_h <= 0.0:
-                                            df_t.at[r_i, f"{bm_name}_홈"] = float(vals[0])
-                                            df_t.at[r_i, f"{bm_name}_무"] = float(vals[1])
-                                            df_t.at[r_i, f"{bm_name}_원"] = float(vals[2])
+                                            df_t.at[r_i, f"{bm_name}_홈"] = v0
+                                            df_t.at[r_i, f"{bm_name}_무"] = v1
+                                            df_t.at[r_i, f"{bm_name}_원"] = v2
                                 if item.get("handicap"):
                                     df_t.at[r_i, "핸디캡기준"] = str(item["handicap"])
                                 if item.get("ou"):
-                                    df_t.at[r_i, "언오버기준"] = float(item["ou"])
+                                    try:
+                                        df_t.at[r_i, "언오버기준"] = float(item["ou"])
+                                    except Exception:
+                                        pass
 
                             if sel_target.startswith("#") and not df_work.empty:
                                 target_idx = int(sel_target.split(" ")[0].replace("#", "")) - 1
@@ -767,27 +803,34 @@ def render_auto_scanner(spreadsheet_id, overseas_bookmakers):
                                             lg_raw = "PL"
                                         h_name = str(item.get("home", "")).strip()
                                         a_name = str(item.get("away", "")).strip()
+                                        try:
+                                            ou_val = float(item.get("ou") or 2.5)
+                                        except Exception:
+                                            ou_val = 2.5
                                         r_dict = {
                                             "저장": True,
                                             "팀명체크": check_team_status(h_name, a_name, existing_teams),
                                             "시즌": auto_season,
                                             "리그명": lg_raw or "기타",
-                                            "경기날짜": item.get("date", ""),
+                                            "경기날짜": str(item.get("date") or "").strip(),
                                             "홈팀": h_name,
                                             "원정팀": a_name,
                                             "배트맨_홈": 0.0, "배트맨_무": 0.0, "배트맨_원": 0.0,
-                                            "핸디캡기준": str(item.get("handicap", "-1.0") or "-1.0"),
-                                            "언오버기준": float(item.get("ou", 2.5) or 2.5),
+                                            "핸디캡기준": str(item.get("handicap") or "-1.0"),
+                                            "언오버기준": ou_val,
                                         }
                                         for obm in overseas_bookmakers:
                                             r_dict[f"{obm}_홈"] = 0.0
                                             r_dict[f"{obm}_무"] = 0.0
                                             r_dict[f"{obm}_원"] = 0.0
-                                        for bm_name, vals in item.get("odds", {}).items():
+                                        for bm_name, vals in (item.get("odds") or {}).items():
                                             if isinstance(vals, list) and len(vals) == 3 and f"{bm_name}_홈" in r_dict:
-                                                r_dict[f"{bm_name}_홈"] = float(vals[0])
-                                                r_dict[f"{bm_name}_무"] = float(vals[1])
-                                                r_dict[f"{bm_name}_원"] = float(vals[2])
+                                                try:
+                                                    r_dict[f"{bm_name}_홈"] = float(vals[0] or 0.0)
+                                                    r_dict[f"{bm_name}_무"] = float(vals[1] or 0.0)
+                                                    r_dict[f"{bm_name}_원"] = float(vals[2] or 0.0)
+                                                except Exception:
+                                                    pass
                                         new_rows.append(r_dict)
 
                                 if new_rows:
