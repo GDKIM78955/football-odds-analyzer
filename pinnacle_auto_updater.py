@@ -22,15 +22,18 @@ LEAGUE_TO_API_KEY = {
     "UECL": "soccer_uefa_europa_conference_league",
 }
 
-# API 1회 호출로 함께 가져올 7개사 (10개 이하 = 피나클 단독과 동일한 1크레딧)
+# API 1회 호출로 함께 가져올 10개 키 (10개 이하 = 피나클 단독과 동일한 1크레딧, 앞쪽이 우선순위)
 TARGET_API_BOOKMAKERS = [
     "pinnacle",
     "onexbet",
     "williamhill",
     "betway",
     "bwin",
+    "bwin_de",
     "unibet_eu",
+    "unibet_uk",
     "ladbrokes_uk",
+    "ladbrokes_au",
 ]
 
 API_TO_SHEET_BM = {
@@ -39,10 +42,14 @@ API_TO_SHEET_BM = {
     "williamhill": "william hill",
     "betway": "betway",
     "bwin": "bwin",
+    "bwin_de": "bwin",
     "unibet_eu": "unibet",
+    "unibet_uk": "unibet",
     "ladbrokes_uk": "ladbrokes",
+    "ladbrokes_au": "ladbrokes",
 }
 
+BM_PRIORITY = {k: i for i, k in enumerate(TARGET_API_BOOKMAKERS)}
 SHEET_BM_LIST = ["pinnacle", "1xbet", "william hill", "betway", "bwin", "unibet", "ladbrokes"]
 
 AUTO_HEADERS = [
@@ -158,8 +165,6 @@ def main():
             new_events_cnt += 1
 
     # 5) 경기 시작 여부 체크 + 배당 갱신이 필요한 리그만 선별
-    #    - 경기 시작 시간 지남 -> '잠금' 처리 (절대 덮어쓰지 않음)
-    #    - 시작 75분 이내 OR (24시간 이내 & 아직 피나클 배당 없음) -> API 호출 대상
     needed_leagues = set()
     for r in kept_rows:
         c_utc = parse_utc(r[5])
@@ -175,7 +180,7 @@ def main():
             if r[2] in LEAGUE_TO_API_KEY:
                 needed_leagues.add(r[2])
 
-    # 6) 필요한 리그만 골라서 7개사 배당 1회 호출 (리그당 1크레딧)
+    # 6) 필요한 리그만 골라서 7개사(10개 키) 배당 1회 호출 (리그당 1크레딧)
     updated_cnt = 0
     if needed_leagues:
         bm_param = ",".join(TARGET_API_BOOKMAKERS)
@@ -195,7 +200,7 @@ def main():
                     print(f"[{lg_name}] 배당 API 오류: {resp.status_code}")
                     continue
                 data = resp.json()
-                print(f"[{lg_name}] 7개사 배당 조회 완료 (남은 무료 횟수: {rem})")
+                print(f"[{lg_name}] 7개사(10키) 배당 조회 완료 (남은 무료 횟수: {rem})")
             except Exception as e:
                 print(f"[{lg_name}] 요청 실패: {e}")
                 continue
@@ -212,9 +217,15 @@ def main():
 
                 en_h, en_a = r[6], r[7]
                 changed = False
-                for bm in ev.get("bookmakers", []):
-                    sheet_bm = API_TO_SHEET_BM.get(bm.get("key", "").lower())
-                    if not sheet_bm:
+                filled_this_ev = set()
+
+                bms_sorted = sorted(
+                    ev.get("bookmakers", []),
+                    key=lambda x: BM_PRIORITY.get(str(x.get("key", "")).lower(), 999),
+                )
+                for bm in bms_sorted:
+                    sheet_bm = API_TO_SHEET_BM.get(str(bm.get("key", "")).lower())
+                    if not sheet_bm or sheet_bm in filled_this_ev:
                         continue
                     bm_idx = SHEET_BM_LIST.index(sheet_bm)
                     col_start = 9 + bm_idx * 3
@@ -236,6 +247,7 @@ def main():
                             r[col_start] = oh
                             r[col_start + 1] = od
                             r[col_start + 2] = oa
+                            filled_this_ev.add(sheet_bm)
                             changed = True
 
                 if changed:
