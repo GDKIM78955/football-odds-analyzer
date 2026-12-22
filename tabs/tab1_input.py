@@ -4,8 +4,10 @@ import json
 import re
 import time
 import requests
+import gspread
 import streamlit as st
 import pandas as pd
+from google.oauth2.service_account import Credentials
 from database import save_match_data_to_sheets, load_sheet_data
 from auto_scanner import (
     _encode_image_fast,
@@ -163,8 +165,101 @@ def _safe_odd(val):
         return 0.0
 
 
+def _get_gspread_client():
+    scopes = [
+        "https://www.googleapis.com/auth/spreadsheets",
+        "https://www.googleapis.com/auth/drive",
+    ]
+    if "gcp_service_account" in st.secrets:
+        raw = st.secrets["gcp_service_account"]
+        info = dict(raw) if not isinstance(raw, str) else json.loads(raw)
+    elif "GCP_SERVICE_ACCOUNT_JSON" in st.secrets:
+        raw = st.secrets["GCP_SERVICE_ACCOUNT_JSON"]
+        info = dict(raw) if not isinstance(raw, str) else json.loads(raw)
+    else:
+        raise RuntimeError("Streamlit Secrets에 서비스 계정 정보가 없습니다.")
+    creds = Credentials.from_service_account_info(info, scopes=scopes)
+    return gspread.authorize(creds)
+
+
+def save_team_mappings_to_sheet(spreadsheet_id, pairs):
+    """(영문팀명, 시트한글팀명, 리그명) 목록을 '팀명매핑' 시트에 저장/갱신"""
+    client = _get_gspread_client()
+    ws = client.open_by_key(spreadsheet_id).worksheet("팀명매핑")
+    vals = ws.get_all_values()
+    if not vals:
+        vals = [["영문팀명", "시트한글팀명", "리그명"]]
+
+    header = vals[0]
+    rows = [r + [""] * max(0, 3 - len(r)) for r in vals[1:] if r and str(r[0]).strip()]
+    idx_map = {str(r[0]).strip().lower(): i for i, r in enumerate(rows)}
+
+    for en_nm, kr_nm, lg_nm in pairs:
+        en_c, kr_c, lg_c = str(en_nm).strip(), str(kr_nm).strip(), str(lg_nm).strip()
+        if not en_c or not kr_c:
+            continue
+        k = en_c.lower()
+        if k in idx_map:
+            rows[idx_map[k]] = [en_c, kr_c, lg_c or rows[idx_map[k]][2]]
+        else:
+            idx_map[k] = len(rows)
+            rows.append([en_c, kr_c, lg_c])
+
+    out = [header[:3]] + [r[:3] for r in rows]
+    ws.clear()
+    ws.update(f"A1:C{len(out)}", out, value_input_option="USER_ENTERED")
+    st.cache_data.clear()
+
+
+def _extract_bms_from_row(row, target_bms):
+    found = {}
+    for bm in target_bms:
+        oh = _safe_odd(row.get(f"{bm}_홈", 0.0))
+        od = _safe_odd(row.get(f"{bm}_무", 0.0))
+        oa = _safe_odd(row.get(f"{bm}_원", 0.0))
+        if oh > 0 and od > 0 and oa > 0:
+            found[bm] = (oh, od, oa)
+    return found
+
+
+def load_odds_from_auto_sheet(spreadsheet_id, home, away, target_bms):
+    """'피나클자동' 시트에서 팀명매핑을 활용해 현재 경기의 마감 배당을 찾아 반환"""
+    df_auto = load_sheet_data("피나클자동", spreadsheet_id)
+    if df_auto is None or df_auto.empty or "홈팀(영문)" not in df_auto.columns:
+        return {}, ""
+
+    en_to_kr = {}
+    try:
+        df_map = load_sheet_data("팀명매핑", spreadsheet_id)
+        if df_map is not None and not df_map.empty and "영문팀명" in df_map.columns:
+            for _, mr in df_map.iterrows():
+                en_v = str(mr.get("영문팀명", "")).strip().lower()
+                kr_v = str(mr.get("시트한글팀명", "")).strip()
+                if en_v and kr_v:
+                    en_to_kr[en_v] = kr_v
+    except Exception:
+        pass
+
+    nh = re.sub(r"\s+", "", str(home)).lower()
+    na = re.sub(r"\s+", "", str(away)).lower()
+    if not nh or not na:
+        return {}, ""
+
+    for _, r in df_auto.iloc[::-1].iterrows():
+        en_h = str(r.get("홈팀(영문)", "")).strip()
+        en_a = str(r.get("원정팀(영문)", "")).strip()
+        kr_h = en_to_kr.get(en_h.lower(), en_h)
+        kr_a = en_to_kr.get(en_a.lower(), en_a)
+        if re.sub(r"\s+", "", kr_h).lower() == nh and re.sub(r"\s+", "", kr_a).lower() == na:
+            found = _extract_bms_from_row(r, target_bms)
+            status = str(r.get("상태", "")).strip()
+            return found, status
+
+    return {}, ""
+
+
 def load_odds_from_scan_sheet(spreadsheet_id, home, away, target_bms):
-    """'라운드스캔' 시트에서 현재 경기(홈팀 vs 원정팀)의 저장된 배당을 찾아 반환"""
+    """'라운드스캔' 시트에서 현재 경기(홈팀 vs 원정팀)의 저장된 배당을 찾아 반환 (보조용)"""
     df_scan = load_sheet_data("라운드스캔", spreadsheet_id)
     if df_scan is None or df_scan.empty or "홈팀" not in df_scan.columns:
         return {}
@@ -174,52 +269,92 @@ def load_odds_from_scan_sheet(spreadsheet_id, home, away, target_bms):
     if not nh or not na:
         return {}
 
-    matched_row = None
     for _, r in df_scan.iloc[::-1].iterrows():
         rh = re.sub(r"\s+", "", str(r.get("홈팀", ""))).lower()
         ra = re.sub(r"\s+", "", str(r.get("원정팀", ""))).lower()
         if rh == nh and ra == na:
-            matched_row = r
-            break
+            return _extract_bms_from_row(r, target_bms)
 
-    if matched_row is None:
-        return {}
-
-    found = {}
-    for bm in target_bms:
-        oh = _safe_odd(matched_row.get(f"{bm}_홈", 0.0))
-        od = _safe_odd(matched_row.get(f"{bm}_무", 0.0))
-        oa = _safe_odd(matched_row.get(f"{bm}_원", 0.0))
-        if oh > 0 and od > 0 and oa > 0:
-            found[bm] = (oh, od, oa)
-    return found
+    return {}
 
 
 def render_overseas_odds_ai_box(key_prefix, spreadsheet_id, home, away, target_bms, odds_key_fn):
-    """해외 배당 자동 입력 박스: (1) 라운드스캔 시트 불러오기 + (2) 오즈포탈 1순위 / 보조사이트 2순위 스샷 AI"""
+    """해외 배당 자동 입력 박스: (1) 피나클자동 시트 불러오기 + 영문↔한글 매핑 + (2) 오즈포탈 1순위 / 보조사이트 2순위 스샷 AI"""
     gemini_api_key = st.secrets.get("GEMINI_API_KEY", "")
     msg_key = f"{key_prefix}_odds_ai_msg"
 
     with st.container(border=True):
-        st.markdown("**🌐 해외 배당 자동 입력 (라운드스캔 연동 + 오즈포탈 1순위 스샷 AI)**")
+        st.markdown("**🌐 해외 배당 자동 입력 (피나클자동 마감배당 + 오즈포탈 1순위 스샷 AI)**")
 
-        c_btn1, c_btn2 = st.columns([1.2, 1.8])
+        c_btn1, c_btn2 = st.columns([1.3, 1.7])
         with c_btn1:
-            if st.button("📥 라운드스캔 시트 배당 불러오기 (피나클 등)", use_container_width=True, key=f"{key_prefix}_btn_load_scan"):
-                found_odds = load_odds_from_scan_sheet(spreadsheet_id, home, away, target_bms)
+            if st.button("📥 피나클자동 마감 배당 불러오기", use_container_width=True, key=f"{key_prefix}_btn_load_auto"):
+                found_odds, st_lbl = load_odds_from_auto_sheet(spreadsheet_id, home, away, target_bms)
+                src_name = f"피나클자동({st_lbl})" if st_lbl else "피나클자동"
                 if not found_odds:
-                    st.warning(f"`라운드스캔` 시트에서 [{home} vs {away}] 배당을 찾지 못했습니다.")
+                    found_odds = load_odds_from_scan_sheet(spreadsheet_id, home, away, target_bms)
+                    src_name = "라운드스캔"
+
+                if not found_odds:
+                    st.warning(f"자동 매칭 실패: [{home} vs {away}] — 아래 '🔗 영문↔한글 수동 연결'에서 1번만 연결해 두면 다음부터 자동 매칭됩니다.")
                 else:
                     for bm, (oh, od, oa) in found_odds.items():
                         kh, kd, ka = odds_key_fn(bm)
                         st.session_state[kh] = float(oh)
                         st.session_state[kd] = float(od)
                         st.session_state[ka] = float(oa)
-                    st.session_state[msg_key] = f"✅ `라운드스캔` 시트에서 {len(found_odds)}개사({', '.join(found_odds.keys())}) 배당을 불러왔습니다!"
+                    st.session_state[msg_key] = f"✅ `{src_name}`에서 {len(found_odds)}개사({', '.join(found_odds.keys())}) 배당을 불러왔습니다!"
                     st.rerun()
 
         with c_btn2:
-            st.caption("💡 피나클 등 API 배당을 먼저 불러온 뒤, 아래에서 오즈포탈(1순위) ➔ 보조사이트(2순위) 스샷을 올리세요.")
+            st.caption("💡 피나클자동(7개사) 배당을 먼저 불러온 뒤, 빈칸만 오즈포탈(1순위) ➔ 보조사이트(2순위) 스샷으로 채우세요.")
+
+        with st.expander("🔗 영문↔한글 팀명 수동 연결 (`피나클자동` 1회성 매핑 & 배당 불러오기)", expanded=False):
+            df_auto = load_sheet_data("피나클자동", spreadsheet_id)
+            if df_auto is None or df_auto.empty or "홈팀(영문)" not in df_auto.columns:
+                st.info("`피나클자동` 시트에 수집된 경기가 아직 없습니다.")
+            else:
+                options_lbl = []
+                row_list = []
+                for _, r in df_auto.iloc[::-1].iterrows():
+                    st_t = str(r.get("상태", "")).strip()
+                    lg_t = str(r.get("리그명", "")).strip()
+                    tm_t = str(r.get("시작시간(KST)", "")).strip()
+                    eh_t = str(r.get("홈팀(영문)", "")).strip()
+                    ea_t = str(r.get("원정팀(영문)", "")).strip()
+                    if eh_t and ea_t:
+                        options_lbl.append(f"[{st_t}] {lg_t} {tm_t} | {eh_t} vs {ea_t}")
+                        row_list.append(r)
+
+                if options_lbl:
+                    sel_idx = st.selectbox(
+                        f"현재 경기 [{home} vs {away}]와 일치하는 영문 경기 선택",
+                        options=range(len(options_lbl)),
+                        format_func=lambda i: options_lbl[i],
+                        key=f"{key_prefix}_sel_auto_match",
+                    )
+                    sel_row = row_list[sel_idx]
+                    en_h = str(sel_row.get("홈팀(영문)", "")).strip()
+                    en_a = str(sel_row.get("원정팀(영문)", "")).strip()
+                    lg_v = str(sel_row.get("리그명", "")).strip()
+                    st.caption(f"연결 미리보기: `{en_h}` ➔ **{home}** / `{en_a}` ➔ **{away}**")
+
+                    if st.button("🔗 팀명매핑 저장 + 배당 바로 불러오기", type="primary", use_container_width=True, key=f"{key_prefix}_btn_save_map"):
+                        if not str(home).strip() or not str(away).strip():
+                            st.warning("먼저 홈팀과 원정팀 한글 이름이 입력되어 있어야 합니다.")
+                        else:
+                            try:
+                                save_team_mappings_to_sheet(spreadsheet_id, [(en_h, home, lg_v), (en_a, away, lg_v)])
+                                found_odds = _extract_bms_from_row(sel_row, target_bms)
+                                for bm, (oh, od, oa) in found_odds.items():
+                                    kh, kd, ka = odds_key_fn(bm)
+                                    st.session_state[kh] = float(oh)
+                                    st.session_state[kd] = float(od)
+                                    st.session_state[ka] = float(oa)
+                                st.session_state[msg_key] = f"✅ 팀명매핑 저장 완료! ({en_h}→{home}, {en_a}→{away}) & {len(found_odds)}개사 배당 입력 완료!"
+                                st.rerun()
+                            except Exception as e:
+                                st.error(f"팀명매핑 저장 오류: {e}")
 
         c_up1, c_up2 = st.columns(2)
         with c_up1:
