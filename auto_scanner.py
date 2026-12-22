@@ -1,3 +1,4 @@
+# ==================== PART 1 시작 ====================
 import streamlit as st
 import pandas as pd
 import requests
@@ -10,7 +11,7 @@ from datetime import datetime, timedelta, date
 from PIL import Image
 from database import get_gspread_client, load_sheet_data, clear_sheet_cache
 
-# 사용 중인 9개 리그 전용 목록 (화면 표시명: (API 키, 시트 리그명))
+# 사용 중인 12개 리그 전용 목록 (화면 표시명: (API 키, 시트 리그명))
 ODDS_API_LEAGUES = {
     "🏴󠁧󠁢󠁥󠁮󠁧󠁿 잉글랜드 1부 (PL)": ("soccer_epl", "PL"),
     "🏴󠁧󠁢󠁥󠁮󠁧󠁿 잉글랜드 2부 (챔피언십)": ("soccer_efl_champ", "챔피언십"),
@@ -18,10 +19,27 @@ ODDS_API_LEAGUES = {
     "🇩🇪 독일 1부 (분데스리가)": ("soccer_germany_bundesliga", "분데스리가"),
     "🇮🇹 이탈리아 1부 (세리에A)": ("soccer_italy_serie_a", "세리에A"),
     "🇳🇱 네덜란드 1부 (에레디비시)": ("soccer_netherlands_eredivisie", "에레디비시"),
+    "🇵🇹 포르투갈 1부 (포르투갈1부)": ("soccer_portugal_primeira_liga", "포르투갈1부"),
+    "🇹🇷 튀르키예 1부 (튀르키예1부)": ("soccer_turkey_super_league", "튀르키예1부"),
+    "🇧🇪 벨기에 1부 (벨기에1부)": ("soccer_belgium_first_div", "벨기에1부"),
     "🏆 챔피언스리그 (UCL)": ("soccer_uefa_champs_league", "UCL"),
     "🏆 유로파리그 (UEL)": ("soccer_uefa_europa_league", "UEL"),
     "🏆 컨퍼런스리그 (UECL)": ("soccer_uefa_europa_conference_league", "UECL"),
 }
+
+# API 1회 호출용 10개 키 (10개 이하 = 1크레딧, 앞쪽 우선순위)
+TARGET_API_BOOKMAKERS = [
+    "pinnacle",
+    "onexbet",
+    "williamhill",
+    "betway",
+    "bwin",
+    "bwin_de",
+    "unibet_eu",
+    "unibet_uk",
+    "ladbrokes_uk",
+    "ladbrokes_au",
+]
 
 # The Odds API 북메이커 키 -> 구글 시트 업체명 매핑 (7개사)
 API_TO_SHEET_BM = {
@@ -38,6 +56,8 @@ API_TO_SHEET_BM = {
     "ladbrokes_au": "ladbrokes",
     "ladbrokes": "ladbrokes",
 }
+
+BM_PRIORITY = {k: i for i, k in enumerate(TARGET_API_BOOKMAKERS)}
 
 # 기본 영문 -> 한글 팀명 자동 변환 사전 (앱 화면에서 직접 수정 가능)
 TEAM_EN_TO_KR = {
@@ -140,13 +160,14 @@ def fetch_odds_api_multi(api_key, selected_league_names, start_dt, end_dt, seaso
     all_rows = []
     remaining = "?"
     errors = []
+    bm_param = ",".join(TARGET_API_BOOKMAKERS)
 
     for lg_display in selected_league_names:
         sport_key, lg_label = ODDS_API_LEAGUES[lg_display]
         url = f"https://api.the-odds-api.com/v4/sports/{sport_key}/odds/"
         params = {
             "apiKey": api_key,
-            "regions": "eu,uk",
+            "bookmakers": bm_param,
             "markets": "h2h",
             "oddsFormat": "decimal",
         }
@@ -200,8 +221,12 @@ def fetch_odds_api_multi(api_key, selected_league_names, start_dt, end_dt, seaso
                 row[f"{obm}_무"] = 0.0
                 row[f"{obm}_원"] = 0.0
 
-            for bm in ev.get("bookmakers", []):
-                bm_key = bm.get("key", "").lower()
+            bms_sorted = sorted(
+                ev.get("bookmakers", []),
+                key=lambda x: BM_PRIORITY.get(str(x.get("key", "")).lower(), 999),
+            )
+            for bm in bms_sorted:
+                bm_key = str(bm.get("key", "")).lower()
                 sheet_bm = API_TO_SHEET_BM.get(bm_key)
                 if not sheet_bm or sheet_bm not in overseas_bookmakers:
                     continue
@@ -398,8 +423,8 @@ def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers
         preview = cleaned[:250].replace("\n", " ")
         raise ValueError(f"AI 응답에서 JSON 데이터를 찾지 못했습니다. (응답 일부: {preview})")
     return parsed
-
-
+# ==================== PART 1 끝 (엔터 1번 후 PART 2 붙여넣기) ====================
+# ==================== PART 2 시작 ====================
 def _norm_team(name):
     return re.sub(r"\s+", "", str(name)).lower()
 
@@ -475,7 +500,7 @@ def render_auto_scanner(spreadsheet_id, overseas_bookmakers):
     # 1) The Odds API 다중 리그 + 날짜 필터 수집
     with c_api:
         with st.container(border=True):
-            st.markdown("##### 1️⃣ The Odds API 해외 7개사 일괄 수집 (9개 리그 · 날짜 컷)")
+            st.markdown("##### 1️⃣ The Odds API 해외 7개사 일괄 수집 (12개 리그 · 날짜 컷)")
             st.caption("원하는 리그를 여러 개 고르고 날짜 범위를 지정하면 한글 팀명으로 자동 변환해 불러옵니다.")
 
             sel_leagues = st.multiselect(
@@ -674,3 +699,4 @@ def render_auto_scanner(spreadsheet_id, overseas_bookmakers):
             if st.button("🗑️ 검토표 비우기", use_container_width=True, key="btn_clear_auto_df"):
                 st.session_state.auto_scan_df = pd.DataFrame()
                 st.rerun()
+# ==================== PART 2 끝 ====================
