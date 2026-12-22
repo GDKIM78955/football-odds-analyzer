@@ -236,6 +236,10 @@ def fetch_odds_api_multi(api_key, selected_league_names, start_dt, end_dt, seaso
 
 def _encode_image_fast(uploaded_file):
     """이미지를 가로 최대 1280px JPEG로 압축해 base64 인코딩"""
+    try:
+        uploaded_file.seek(0)
+    except Exception:
+        pass
     img = Image.open(uploaded_file)
     if img.mode in ("RGBA", "P"):
         img = img.convert("RGB")
@@ -280,7 +284,7 @@ def _get_available_gemini_models(gemini_api_key):
 
 
 def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers):
-    """Gemini REST API 직접 호출 (최신 모델 자동 탐색 + 20초 타임아웃)"""
+    """Gemini REST API 직접 호출 (JSON 강제 출력 + thought 파트 제외 + 45초 타임아웃)"""
     bm_list_str = ", ".join(["배트맨"] + overseas_bookmakers)
     prompt = f"""
 너는 축구 배당표 스크린샷 분석 전문가야.
@@ -299,7 +303,7 @@ def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers
 반드시 아래 JSON 배열 형식으로만 응답해 (설명 없이 순수 JSON만):
 [
   {{
-    "league": "리그명 (예: PL, 챔피언십, 라리가, 분데스리가, 세리에A, 에레디비시, UCL, UEL, UECL 등)",
+    "league": "리그명 (예: PL, 챔피언십, 라리가, 분데스리가, 세리에A, 에레디비시, 포르투갈1부, 튀르키예1부, 벨기에1부, UCL, UEL, UECL 등)",
     "date": "YY.MM.DD (예: 26.12.22, 연도가 안 보이면 26으로)",
     "home": "홈팀명 (한글)",
     "away": "원정팀명 (한글)",
@@ -321,9 +325,20 @@ def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers
             }
         })
 
-    payload = {
+    payload_json = {
         "contents": [{"parts": parts}],
-        "generationConfig": {"temperature": 0.1},
+        "generationConfig": {
+            "temperature": 0.1,
+            "maxOutputTokens": 8192,
+            "responseMimeType": "application/json",
+        },
+    }
+    payload_plain = {
+        "contents": [{"parts": parts}],
+        "generationConfig": {
+            "temperature": 0.1,
+            "maxOutputTokens": 8192,
+        },
     }
 
     candidate_models = _get_available_gemini_models(gemini_api_key)
@@ -333,11 +348,21 @@ def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers
     for m_name in candidate_models[:4]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={gemini_api_key}"
         try:
-            resp = requests.post(url, json=payload, timeout=20)
+            resp = requests.post(url, json=payload_json, timeout=45)
+            if resp.status_code == 400:
+                resp = requests.post(url, json=payload_plain, timeout=45)
             if resp.status_code == 200:
                 data = resp.json()
-                raw_text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-                break
+                cands = data.get("candidates") or []
+                if cands:
+                    resp_parts = (cands[0].get("content") or {}).get("parts", [])
+                    chunks = [p.get("text", "") for p in resp_parts if p.get("text") and not p.get("thought")]
+                    if not chunks:
+                        chunks = [p.get("text", "") for p in resp_parts if p.get("text")]
+                    raw_text = "\n".join(chunks).strip()
+                    if raw_text:
+                        break
+                errors.append(f"[{m_name}] 빈 응답")
             else:
                 errors.append(f"[{m_name}] HTTP {resp.status_code}: {resp.text[:150]}")
         except Exception as e:
@@ -346,10 +371,33 @@ def extract_odds_from_images(gemini_api_key, uploaded_files, overseas_bookmakers
     if not raw_text:
         raise RuntimeError(" / ".join(errors))
 
-    match = re.search(r"\[.*\]", raw_text, re.DOTALL)
-    if not match:
-        raise ValueError("AI 응답에서 JSON 데이터를 찾지 못했습니다.")
-    return json.loads(match.group(0))
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.IGNORECASE)
+    parsed = None
+    try:
+        parsed = json.loads(cleaned)
+    except Exception:
+        m_arr = re.search(r"\[.*\]", cleaned, re.DOTALL)
+        if m_arr:
+            try:
+                parsed = json.loads(m_arr.group(0))
+            except Exception:
+                pass
+        if parsed is None:
+            m_obj = re.search(r"\{.*\}", cleaned, re.DOTALL)
+            if m_obj:
+                try:
+                    parsed = json.loads(m_obj.group(0))
+                except Exception:
+                    pass
+
+    if isinstance(parsed, dict):
+        list_vals = [v for v in parsed.values() if isinstance(v, list)]
+        parsed = list_vals[0] if list_vals else [parsed]
+
+    if not isinstance(parsed, list):
+        preview = cleaned[:250].replace("\n", " ")
+        raise ValueError(f"AI 응답에서 JSON 데이터를 찾지 못했습니다. (응답 일부: {preview})")
+    return parsed
 
 
 def _norm_team(name):
