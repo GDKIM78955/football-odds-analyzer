@@ -11,7 +11,8 @@ from google.oauth2.service_account import Credentials
 from database import save_match_data_to_sheets, load_sheet_data, get_gspread_client
 from auto_scanner import (
     _encode_image_fast,
-    _get_available_gemini_models,
+    get_ordered_gemini_models,
+    render_gemini_model_tester,
     extract_odds_from_images,
     check_team_status,
 )
@@ -516,7 +517,7 @@ def render_overseas_odds_ai_box(key_prefix, spreadsheet_id, home, away, target_b
 
 
 def extract_fotmob_stats_from_images(gemini_api_key, uploaded_files, home_hint="", away_hint=""):
-    """FotMob 경기 스탯/스코어/라인업 스샷에서 인게임 스탯 JSON 추출"""
+    """FotMob 경기 스탯/스코어/라인업 스샷에서 인게임 스탯 JSON 추출 (선택 모델 최우선 + 8개 예비 전환)"""
     hint_line = ""
     if home_hint or away_hint:
         hint_line = f"- 참고 경기 정보: 홈팀='{home_hint}', 원정팀='{away_hint}' (영문/약칭으로 표시되어 있어도 이 기준으로 홈/원정을 맞춰줘.)\n"
@@ -570,11 +571,11 @@ def extract_fotmob_stats_from_images(gemini_api_key, uploaded_files, home_hint="
         "generationConfig": {"temperature": 0.0, "maxOutputTokens": 4096},
     }
 
-    candidate_models = _get_available_gemini_models(gemini_api_key)
+    candidate_models = get_ordered_gemini_models(gemini_api_key)
     errors = []
     raw_text = ""
 
-    for m_name in candidate_models[:4]:
+    for m_name in candidate_models[:8]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={gemini_api_key}"
         try:
             resp = requests.post(url, json=payload_json, timeout=45)
@@ -842,6 +843,8 @@ def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
 # ==================== PART 2 시작 ====================
 def render_tab1(spreadsheet_id, bookmakers):
     st.subheader("📝 경기 데이터 입력 & 저장")
+
+    render_gemini_model_tester(key_prefix="tab1")
 
     ac_seasons, ac_leagues, ac_teams = get_sheet_autocomplete_options(spreadsheet_id)
 
