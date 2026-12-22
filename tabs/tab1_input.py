@@ -3,6 +3,7 @@ import difflib
 import json
 import re
 import time
+from datetime import datetime, timedelta, timezone
 import requests
 import gspread
 import streamlit as st
@@ -14,8 +15,28 @@ from auto_scanner import (
     get_ordered_gemini_models,
     render_gemini_model_tester,
     extract_odds_from_images,
-    check_team_status,
 )
+
+# 리그명 별칭 그룹 (같은 그룹에 속한 표기를 내 구글 시트 기존 리그명으로 자동 통일)
+LEAGUE_ALIAS_GROUPS = [
+    ["PL", "EPL", "프리미어리그", "프리미어", "잉글랜드프리미어리그", "잉글랜드1부", "잉글랜드 1부", "영국1부", "Premier League"],
+    ["챔피언십", "EFL챔피언십", "잉글랜드챔피언십", "잉글랜드2부", "잉글랜드 2부", "Championship"],
+    ["라리가", "프리메라리가", "스페인라리가", "스페인1부", "스페인 1부", "La Liga", "LaLiga"],
+    ["분데스리가", "독일분데스리가", "독일1부", "독일 1부", "Bundesliga"],
+    ["세리에A", "세리에", "이탈리아세리에A", "이탈리아1부", "이탈리아 1부", "Serie A"],
+    ["리그1", "리그앙", "프랑스리그1", "프랑스1부", "프랑스 1부", "Ligue 1"],
+    ["에레디비시", "에레디비지에", "네덜란드1부", "네덜란드 1부", "Eredivisie"],
+    ["포르투갈1부", "프리메이라리가", "포르투갈프리메이라리가", "포르투갈 1부", "포르투갈", "Primeira Liga"],
+    ["튀르키예1부", "쉬페르리그", "터키1부", "터키 1부", "튀르키예 1부", "튀르키예", "Super Lig"],
+    ["벨기에1부", "주필러리그", "벨기에주필러리그", "벨기에 1부", "벨기에", "Pro League"],
+    ["UCL", "챔피언스리그", "챔스", "UEFA챔피언스리그", "유럽챔피언스리그", "Champions League"],
+    ["UEL", "유로파리그", "유로파", "UEFA유로파리그", "Europa League"],
+    ["UECL", "컨퍼런스리그", "유로파컨퍼런스리그", "UEFA컨퍼런스리그", "유로파컨퍼런스", "Conference League"],
+]
+
+
+def get_kst_today_str():
+    return (datetime.now(timezone.utc) + timedelta(hours=9)).strftime("%y.%m.%d")
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -90,17 +111,87 @@ def auto_match_sheet_team(raw_name, existing_teams):
     return clean, "none"
 
 
-def make_team_check_label(h_status, a_status):
-    if h_status == "exact" and a_status == "exact":
-        return "✅ 일치"
-    missing = []
-    if h_status == "none":
-        missing.append("홈")
-    if a_status == "none":
-        missing.append("원정")
-    if missing:
-        return f"⚠️ {'/'.join(missing)} 확인"
-    return "🔄 자동보정(확인)"
+def auto_match_sheet_league(raw_league, existing_leagues):
+    """추출된 리그명을 별칭 사전 + 기존 구글 시트 리그명 기준으로 자동 보정"""
+    clean = str(raw_league or "").strip()
+    if not clean:
+        return "기타", "none"
+
+    if existing_leagues and clean in existing_leagues:
+        return clean, "exact"
+
+    norm_raw = re.sub(r"\s+", "", clean).lower()
+    norm_sheet = {re.sub(r"\s+", "", lg).lower(): lg for lg in (existing_leagues or [])}
+
+    if norm_raw in norm_sheet:
+        return norm_sheet[norm_raw], "auto"
+
+    for grp in LEAGUE_ALIAS_GROUPS:
+        norm_grp = [re.sub(r"\s+", "", g).lower() for g in grp]
+        if norm_raw in norm_grp:
+            for ng in norm_grp:
+                if ng in norm_sheet:
+                    return norm_sheet[ng], "auto"
+            return grp[0], "none"
+
+    close = difflib.get_close_matches(norm_raw, list(norm_sheet.keys()), n=1, cutoff=0.7)
+    if close:
+        return norm_sheet[close[0]], "auto"
+
+    return clean, "none"
+
+
+def normalize_match_date(raw_date, season_str="26-27"):
+    """어떤 날짜 형식(12.19, 12/19, 2026-12-19 등)이든 시즌 기준 YY.MM.DD로 강제 통일"""
+    s = str(raw_date or "").strip()
+    if not s:
+        return ""
+
+    s_clean = re.sub(r"\d{1,2}:\d{2}(?::\d{2})?", " ", s)
+    s_clean = re.sub(r"\([^)]*\)", " ", s_clean)
+
+    m_full = re.search(r"(?:20)?(\d{2})\s*[./\-년]\s*(\d{1,2})\s*[./\-월]\s*(\d{1,2})", s_clean)
+    if m_full:
+        yy, mm, dd = int(m_full.group(1)), int(m_full.group(2)), int(m_full.group(3))
+        if 1 <= mm <= 12 and 1 <= dd <= 31:
+            return f"{yy:02d}.{mm:02d}.{dd:02d}"
+
+    m_md = re.search(r"(\d{1,2})\s*[./\-월]\s*(\d{1,2})", s_clean)
+    if m_md:
+        mm, dd = int(m_md.group(1)), int(m_md.group(2))
+        if 1 <= mm <= 12 and 1 <= dd <= 31:
+            m_s = re.search(r"(\d{2})\s*[-~/]\s*(\d{2})", str(season_str or ""))
+            if m_s:
+                y1, y2 = int(m_s.group(1)), int(m_s.group(2))
+                yy = y1 if mm >= 7 else y2
+            else:
+                yy = (datetime.now(timezone.utc) + timedelta(hours=9)).year % 100
+            return f"{yy:02d}.{mm:02d}.{dd:02d}"
+
+    return s
+
+
+def is_valid_match_date(date_str):
+    return bool(re.match(r"^\d{2}\.\d{2}\.\d{2}$", str(date_str or "").strip()))
+
+
+def make_row_check_label(lg_name, date_str, h_name, a_name, existing_leagues, existing_teams, h_status=None, a_status=None, lg_status=None):
+    issues = []
+    if existing_leagues and str(lg_name).strip() not in existing_leagues:
+        issues.append("리그")
+    if not is_valid_match_date(date_str):
+        issues.append("날짜")
+    if existing_teams:
+        if str(h_name).strip() not in existing_teams:
+            issues.append("홈")
+        if str(a_name).strip() not in existing_teams:
+            issues.append("원정")
+
+    if issues:
+        return f"⚠️ {'/'.join(issues)} 확인"
+    if "auto" in (h_status, a_status, lg_status):
+        return "🔄 자동보정(확인)"
+    return "✅ 일치"
 
 
 def autocomplete_input(container, label, options, default_val="", key=None, placeholder="선택 또는 직접 입력 후 Enter"):
@@ -558,6 +649,15 @@ def extract_fotmob_stats_from_images(gemini_api_key, uploaded_files, home_hint="
             }
         })
 
+    payload_fast = {
+        "contents": [{"parts": parts}],
+        "generationConfig": {
+            "temperature": 0.0,
+            "maxOutputTokens": 4096,
+            "responseMimeType": "application/json",
+            "thinkingConfig": {"thinkingBudget": 0},
+        },
+    }
     payload_json = {
         "contents": [{"parts": parts}],
         "generationConfig": {
@@ -578,7 +678,9 @@ def extract_fotmob_stats_from_images(gemini_api_key, uploaded_files, home_hint="
     for m_name in candidate_models[:8]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={gemini_api_key}"
         try:
-            resp = requests.post(url, json=payload_json, timeout=45)
+            resp = requests.post(url, json=payload_fast, timeout=45)
+            if resp.status_code == 400:
+                resp = requests.post(url, json=payload_json, timeout=45)
             if resp.status_code == 400:
                 resp = requests.post(url, json=payload_plain, timeout=45)
             if resp.status_code == 200:
@@ -689,15 +791,30 @@ def render_fotmob_ai_box(key_prefix, key_map, home_hint="", away_hint=""):
             st.success(st.session_state.pop(msg_key))
 
 
-def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
+def render_wisetoto_queue_ai_box(ac_leagues, ac_teams, overseas_bms, selected_overseas):
     gemini_api_key = st.secrets.get("GEMINI_API_KEY", "")
+    existing_leagues = set(ac_leagues)
     existing_teams = set(ac_teams)
 
     if "t1_wt_df" not in st.session_state:
         st.session_state.t1_wt_df = pd.DataFrame()
 
-    with st.expander("📸 [AI 자동화] 와이즈토토 스샷으로 경기 목록 일괄 등록 (시트 팀명 자동 보정 & 수정)", expanded=True):
-        st.caption("와이즈토토 화면 스샷을 올리면 내 구글 시트 팀명과 비슷한 이름으로 자동 보정해 줍니다. 안 쓰는 리그는 X로 제외하고 틀린 팀명만 수정하세요.")
+    def _refresh_checks(df_target):
+        df_target["체크"] = [
+            make_row_check_label(
+                r.get("리그명", ""),
+                r.get("경기날짜", ""),
+                r.get("홈팀", ""),
+                r.get("원정팀", ""),
+                existing_leagues,
+                existing_teams,
+            )
+            for _, r in df_target.iterrows()
+        ]
+        return df_target
+
+    with st.expander("📸 [AI 자동화] 와이즈토토 스샷으로 경기 목록 일괄 등록 (리그·날짜·팀명 자동 보정 & 수정)", expanded=True):
+        st.caption("스샷을 올리면 내 구글 시트 기준으로 리그명·팀명을 자동 보정하고, 날짜도 적용 시즌 기준 YY.MM.DD로 자동 통일합니다.")
         c_wt1, c_wt2 = st.columns([2, 1])
         wt_files = c_wt1.file_uploader(
             "와이즈토토 스크린샷 업로드 (여러 장 가능)",
@@ -713,38 +830,39 @@ def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
             elif not wt_files:
                 st.warning("먼저 와이즈토토 스크린샷을 올려주세요.")
             else:
-                with st.spinner("Gemini AI가 와이즈토토 스샷에서 경기를 읽고 시트 팀명으로 자동 보정 중..."):
+                with st.spinner("Gemini AI가 와이즈토토 스샷을 읽고 리그·날짜·팀명을 자동 보정 중..."):
                     try:
                         extracted = extract_odds_from_images(gemini_api_key, wt_files, overseas_bms)
                         rows = []
                         for item in extracted:
-                            lg_raw = str(item.get("league", "")).strip()
-                            if lg_raw.upper() == "EPL":
-                                lg_raw = "PL"
-                            raw_h = str(item.get("home", "")).strip()
-                            raw_a = str(item.get("away", "")).strip()
-                            h_name, h_st = auto_match_sheet_team(raw_h, existing_teams)
-                            a_name, a_st = auto_match_sheet_team(raw_a, existing_teams)
-                            b_odds = item.get("odds", {}).get("배트맨", [0.0, 0.0, 0.0])
+                            lg_name, lg_st = auto_match_sheet_league(item.get("league", ""), existing_leagues)
+                            dt_norm = normalize_match_date(item.get("date", ""), wt_season)
+                            h_name, h_st = auto_match_sheet_team(item.get("home", ""), existing_teams)
+                            a_name, a_st = auto_match_sheet_team(item.get("away", ""), existing_teams)
+                            b_odds = (item.get("odds") or {}).get("배트맨", [0.0, 0.0, 0.0])
                             if not (isinstance(b_odds, list) and len(b_odds) == 3):
                                 b_odds = [0.0, 0.0, 0.0]
                             rows.append({
                                 "등록": True,
-                                "팀명체크": make_team_check_label(h_st, a_st),
+                                "체크": make_row_check_label(
+                                    lg_name, dt_norm, h_name, a_name,
+                                    existing_leagues, existing_teams,
+                                    h_status=h_st, a_status=a_st, lg_status=lg_st,
+                                ),
                                 "시즌": wt_season,
-                                "리그명": lg_raw or "기타",
-                                "경기날짜": str(item.get("date", "")).strip(),
+                                "리그명": lg_name,
+                                "경기날짜": dt_norm,
                                 "홈팀": h_name,
                                 "원정팀": a_name,
-                                "배트맨_홈": float(b_odds[0]),
-                                "배트맨_무": float(b_odds[1]),
-                                "배트맨_원": float(b_odds[2]),
+                                "배트맨_홈": _safe_odd(b_odds[0]),
+                                "배트맨_무": _safe_odd(b_odds[1]),
+                                "배트맨_원": _safe_odd(b_odds[2]),
                             })
                         if rows:
                             df_wt = pd.DataFrame(rows).sort_values(["리그명", "경기날짜"]).reset_index(drop=True)
                             st.session_state.t1_wt_df = df_wt
                             st.session_state.pop("t1_wt_league_filter", None)
-                            st.success(f"🎉 총 {len(df_wt)}경기 추출 & 시트 팀명 자동 보정 완료!")
+                            st.success(f"🎉 총 {len(df_wt)}경기 추출 & 시트 기준(리그·날짜·팀명) 자동 보정 완료!")
                             st.rerun()
                         else:
                             st.warning("이미지에서 경기를 찾지 못했습니다.")
@@ -769,34 +887,73 @@ def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
             if df_view.empty:
                 st.info("선택된 리그가 없습니다. 위에서 등록할 리그를 1개 이상 선택해 주세요.")
             else:
-                st.markdown("###### ✏️ 잘못 보정된 팀명 직접 수정 (표 더블클릭 또는 아래 일괄 변경)")
-                cur_teams = sorted(
-                    set(df_view["홈팀"].astype(str).str.strip())
-                    | set(df_view["원정팀"].astype(str).str.strip())
-                )
-                c_r1, c_r2, c_r3 = st.columns([1.4, 1.6, 1])
-                old_tm = c_r1.selectbox("바꿀 팀명", cur_teams, key="t1_wt_old_tm")
-                new_tm_sel = c_r2.selectbox(
-                    "시트 기존 팀명 선택 (또는 직접 입력)",
-                    options=ac_teams,
-                    index=None,
-                    placeholder="시트 팀명 검색 또는 직접 입력",
-                    accept_new_options=True,
-                    key="t1_wt_new_tm",
-                )
-                if c_r3.button("🔄 일괄 변경", use_container_width=True, key="btn_t1_wt_rename"):
-                    if new_tm_sel and str(new_tm_sel).strip():
-                        new_name = str(new_tm_sel).strip()
-                        df_fix = st.session_state.t1_wt_df.copy()
-                        df_fix["홈팀"] = df_fix["홈팀"].replace(old_tm, new_name)
-                        df_fix["원정팀"] = df_fix["원정팀"].replace(old_tm, new_name)
-                        df_fix["팀명체크"] = [
-                            check_team_status(r["홈팀"], r["원정팀"], existing_teams)
-                            for _, r in df_fix.iterrows()
-                        ]
-                        st.session_state.t1_wt_df = df_fix
-                        st.success(f"✅ `{old_tm}` ➔ `{new_name}` 변경 완료!")
-                        st.rerun()
+                st.markdown("###### ✏️ 팀명 · 리그명 · 날짜 일괄 수정 (표 셀 더블클릭으로도 개별 수정 가능)")
+                tab_f1, tab_f2, tab_f3 = st.tabs(["✏️ 팀명 일괄 변경", "🏆 리그명 일괄 변경", "📅 날짜 일괄 수정"])
+
+                with tab_f1:
+                    cur_teams = sorted(
+                        set(df_view["홈팀"].astype(str).str.strip())
+                        | set(df_view["원정팀"].astype(str).str.strip())
+                    )
+                    c_r1, c_r2, c_r3 = st.columns([1.4, 1.6, 1])
+                    old_tm = c_r1.selectbox("바꿀 팀명", cur_teams, key="t1_wt_old_tm")
+                    new_tm_sel = c_r2.selectbox(
+                        "시트 기존 팀명 선택 (또는 직접 입력)",
+                        options=ac_teams,
+                        index=None,
+                        placeholder="시트 팀명 검색 또는 직접 입력",
+                        accept_new_options=True,
+                        key="t1_wt_new_tm",
+                    )
+                    if c_r3.button("🔄 팀명 변경", use_container_width=True, key="btn_t1_wt_rename"):
+                        if new_tm_sel and str(new_tm_sel).strip():
+                            new_name = str(new_tm_sel).strip()
+                            df_fix = st.session_state.t1_wt_df.copy()
+                            df_fix["홈팀"] = df_fix["홈팀"].replace(old_tm, new_name)
+                            df_fix["원정팀"] = df_fix["원정팀"].replace(old_tm, new_name)
+                            st.session_state.t1_wt_df = _refresh_checks(df_fix)
+                            st.success(f"✅ `{old_tm}` ➔ `{new_name}` 변경 완료!")
+                            st.rerun()
+
+                with tab_f2:
+                    cur_lgs = sorted(set(df_view["리그명"].astype(str).str.strip()))
+                    c_l1, c_l2, c_l3 = st.columns([1.4, 1.6, 1])
+                    old_lg = c_l1.selectbox("바꿀 리그명", cur_lgs, key="t1_wt_old_lg")
+                    new_lg_sel = c_l2.selectbox(
+                        "시트 기존 리그명 선택 (또는 직접 입력)",
+                        options=ac_leagues,
+                        index=None,
+                        placeholder="예: PL, 컨퍼런스리그",
+                        accept_new_options=True,
+                        key="t1_wt_new_lg",
+                    )
+                    if c_l3.button("🔄 리그 변경", use_container_width=True, key="btn_t1_wt_rename_lg"):
+                        if new_lg_sel and str(new_lg_sel).strip():
+                            new_lg = str(new_lg_sel).strip()
+                            df_fix = st.session_state.t1_wt_df.copy()
+                            df_fix["리그명"] = df_fix["리그명"].replace(old_lg, new_lg)
+                            st.session_state.t1_wt_df = _refresh_checks(df_fix)
+                            st.session_state.pop("t1_wt_league_filter", None)
+                            st.success(f"✅ 리그명 `{old_lg}` ➔ `{new_lg}` 변경 완료!")
+                            st.rerun()
+
+                with tab_f3:
+                    cur_dates = sorted(set(df_view["경기날짜"].astype(str).str.strip()))
+                    c_d1, c_d2, c_d3 = st.columns([1.3, 1.4, 1.3])
+                    old_dt = c_d1.selectbox("바꿀 날짜 (현재 표)", ["(전체 경기 일괄 적용)"] + cur_dates, key="t1_wt_old_dt")
+                    default_new_dt = normalize_match_date(old_dt, wt_season) if old_dt != "(전체 경기 일괄 적용)" else get_kst_today_str()
+                    new_dt_val = c_d2.text_input("새 날짜 (YY.MM.DD)", value=default_new_dt, key="t1_wt_new_dt")
+                    if c_d3.button("🔄 날짜 적용", use_container_width=True, key="btn_t1_wt_rename_dt"):
+                        fixed_dt = normalize_match_date(new_dt_val, wt_season)
+                        if fixed_dt:
+                            df_fix = st.session_state.t1_wt_df.copy()
+                            if old_dt == "(전체 경기 일괄 적용)":
+                                df_fix.loc[df_fix["리그명"].isin(sel_wt_leagues), "경기날짜"] = fixed_dt
+                            else:
+                                df_fix["경기날짜"] = df_fix["경기날짜"].replace(old_dt, fixed_dt)
+                            st.session_state.t1_wt_df = _refresh_checks(df_fix)
+                            st.success(f"✅ 날짜 `{fixed_dt}` 적용 완료!")
+                            st.rerun()
 
                 edited_wt = st.data_editor(
                     df_view,
@@ -815,10 +972,12 @@ def render_wisetoto_queue_ai_box(ac_teams, overseas_bms, selected_overseas):
                             a_t = str(r.get("원정팀", "")).strip()
                             if not h_t or not a_t:
                                 continue
+                            s_val = str(r.get("시즌", wt_season)).strip() or wt_season
+                            dt_val = normalize_match_date(r.get("경기날짜", ""), s_val)
                             st.session_state.match_queue.append({
-                                "season": str(r.get("시즌", wt_season)).strip(),
+                                "season": s_val,
                                 "league": str(r.get("리그명", "PL")).strip(),
-                                "date": str(r.get("경기날짜", "")).strip(),
+                                "date": dt_val,
                                 "home": h_t,
                                 "away": a_t,
                                 "batman_odds": (
@@ -847,6 +1006,7 @@ def render_tab1(spreadsheet_id, bookmakers):
     render_gemini_model_tester(key_prefix="tab1")
 
     ac_seasons, ac_leagues, ac_teams = get_sheet_autocomplete_options(spreadsheet_id)
+    today_kst_str = get_kst_today_str()
 
     input_mode = st.radio(
         "입력 모드 선택",
@@ -865,14 +1025,14 @@ def render_tab1(spreadsheet_id, bookmakers):
             overseas_bms = [b for b in bookmakers if b != "배트맨"]
             current_selected_overseas = [obm for obm in overseas_bms if st.session_state.get(f"chk_{obm}", True)]
 
-            render_wisetoto_queue_ai_box(ac_teams, overseas_bms, current_selected_overseas)
+            render_wisetoto_queue_ai_box(ac_leagues, ac_teams, overseas_bms, current_selected_overseas)
 
             with st.container(border=True):
                 st.markdown("##### ✍️ 수동 1경기 등록")
                 c_q1, c_q2, c_q3 = st.columns(3)
                 q_season = autocomplete_input(c_q1, "시즌", ac_seasons, default_val="26-27", key="q_in_season", placeholder="예: 26-27")
                 q_league = autocomplete_input(c_q2, "리그명", ac_leagues, default_val="PL", key="q_in_league", placeholder="예: PL")
-                q_date = c_q3.text_input("경기 날짜", value="26.12.22", key="q_in_date")
+                q_date = c_q3.text_input("경기 날짜", value=today_kst_str, key="q_in_date")
 
                 c_qt1, c_qt2 = st.columns(2)
                 q_home = autocomplete_input(c_qt1, "홈팀", ac_teams, default_val="", key="q_in_home", placeholder="팀명 검색 또는 신규 입력 후 Enter")
@@ -894,8 +1054,9 @@ def render_tab1(spreadsheet_id, bookmakers):
 
                 if st.button("➕ 대기열에 경기 등록 (와이즈토토 계속 입력)", type="primary", use_container_width=True):
                     if q_home.strip() and q_away.strip():
+                        q_date_norm = normalize_match_date(q_date, q_season)
                         st.session_state.match_queue.append({
-                            "season": q_season, "league": q_league, "date": q_date,
+                            "season": q_season, "league": q_league, "date": q_date_norm,
                             "home": q_home.strip(), "away": q_away.strip(),
                             "batman_odds": (q_bh_val, q_bd_val, q_ba_val),
                             "target_bms": selected_overseas
@@ -927,7 +1088,7 @@ def render_tab1(spreadsheet_id, bookmakers):
                     e_qh = autocomplete_input(st, "홈팀명 수정", ac_teams, default_val=target_q_item["home"], key=f"edit_qh_{sel_q_idx}")
                     e_qa = autocomplete_input(st, "원정팀명 수정", ac_teams, default_val=target_q_item["away"], key=f"edit_qa_{sel_q_idx}")
                     e_ql = autocomplete_input(st, "리그명 수정", ac_leagues, default_val=target_q_item["league"], key=f"edit_ql_{sel_q_idx}")
-                    e_qd = st.text_input("날짜 수정", value=target_q_item["date"], key=f"edit_qd_{sel_q_idx}")
+                    e_qd = st.text_input("날짜 수정 (YY.MM.DD)", value=target_q_item["date"], key=f"edit_qd_{sel_q_idx}")
 
                     eb1, eb2, eb3 = st.columns(3)
                     e_bh = eb1.number_input("배트맨 홈", value=float(target_q_item["batman_odds"][0]), step=0.01, key=f"edit_qbh_{sel_q_idx}")
@@ -938,7 +1099,9 @@ def render_tab1(spreadsheet_id, bookmakers):
                         st.session_state.match_queue[sel_q_idx]["home"] = e_qh.strip()
                         st.session_state.match_queue[sel_q_idx]["away"] = e_qa.strip()
                         st.session_state.match_queue[sel_q_idx]["league"] = e_ql.strip()
-                        st.session_state.match_queue[sel_q_idx]["date"] = e_qd.strip()
+                        st.session_state.match_queue[sel_q_idx]["date"] = normalize_match_date(
+                            e_qd.strip(), target_q_item.get("season", "26-27")
+                        )
                         st.session_state.match_queue[sel_q_idx]["batman_odds"] = (e_bh, e_bd, e_ba)
                         st.success(f"🎉 대기열 #{sel_q_idx + 1} 경기 정보가 성공적으로 수정되었습니다!")
                         st.rerun()
@@ -1081,9 +1244,13 @@ def render_tab1(spreadsheet_id, bookmakers):
                 }
 
                 if st.button("💾 구글 시트 저장 및 다음 경기로 넘어가기 ➔", type="primary", use_container_width=True):
+                    save_match = dict(cur_match)
+                    save_match["date"] = normalize_match_date(
+                        save_match.get("date", ""), save_match.get("season", "26-27")
+                    )
                     with st.spinner("구글 시트에 저장 중..."):
                         success, msg = save_match_data_to_sheets(
-                            spreadsheet_id, bookmakers, "경기내용", cur_match, q_odds_inputs, q_stats_dict
+                            spreadsheet_id, bookmakers, "경기내용", save_match, q_odds_inputs, q_stats_dict
                         )
                         if success:
                             st.session_state.current_queue_idx += 1
@@ -1099,7 +1266,7 @@ def render_tab1(spreadsheet_id, bookmakers):
         c_m1, c_m2, c_m3 = st.columns(3)
         season = autocomplete_input(c_m1, "시즌", ac_seasons, default_val="26-27", key="in_season", placeholder="예: 26-27")
         league = autocomplete_input(c_m2, "리그명", ac_leagues, default_val="PL", key="in_league", placeholder="예: PL")
-        match_date = c_m3.text_input("경기 날짜", value="26.12.22", key="in_match_date")
+        match_date = c_m3.text_input("경기 날짜", value=today_kst_str, key="in_match_date")
 
         c_t1, c_t2 = st.columns(2)
         home_team = autocomplete_input(c_t1, "홈팀", ac_teams, default_val="", key="in_home_team", placeholder="팀명 검색 또는 신규 입력 후 Enter")
@@ -1196,7 +1363,13 @@ def render_tab1(spreadsheet_id, bookmakers):
 
         st.markdown("---")
         if st.button(f"💾 구글 시트 1~{len(bookmakers)}번 배당 탭 & 경기내용 탭 일괄 저장 실행", type="primary", use_container_width=True):
-            match_info_single = {"season": season, "league": league, "date": match_date, "home": home_team, "away": away_team}
+            match_info_single = {
+                "season": season,
+                "league": league,
+                "date": normalize_match_date(match_date, season),
+                "home": home_team,
+                "away": away_team,
+            }
             stats_dict_single = {
                 "home_1h": home_1h, "home_2h": home_2h, "away_1h": away_1h, "away_2h": away_2h,
                 "home_tac": home_tac, "away_tac": away_tac,
