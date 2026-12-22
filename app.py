@@ -40,16 +40,16 @@ st.set_page_config(
     layout="wide"
 )
 
-# 새 업체 순서 적용 (unibet, ladbrokes 추가 -> 총 11개사)
+# 새 업체 순서 적용 (ladbrokes -> unibet 순서 변경, 총 11개사)
 BOOKMAKERS = [
     "배트맨", "10x10", "1xbet", "bwin", "stake",
     "bet365", "william hill", "betway", "pinnacle",
-    "unibet", "ladbrokes"
+    "ladbrokes", "unibet"
 ]
 OVERSEAS_BOOKMAKERS = [
     "10x10", "1xbet", "bwin", "stake",
     "bet365", "william hill", "betway", "pinnacle",
-    "unibet", "ladbrokes"
+    "ladbrokes", "unibet"
 ]
 SPREADSHEET_ID = "1-b-QusmoSnsvMhToNFe1B1IK7dJUKjjANs89y5ZekAQ"
 
