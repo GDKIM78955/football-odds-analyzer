@@ -53,6 +53,7 @@ API_TO_SHEET_BM = {
 
 BM_PRIORITY = {k: i for i, k in enumerate(TARGET_API_BOOKMAKERS)}
 SHEET_BM_LIST = ["pinnacle", "1xbet", "william hill", "betway", "bwin", "unibet", "ladbrokes"]
+AI_3_BM_LIST = ["10x10", "stake", "bet365"]
 
 # 1) 피나클자동 시트 헤더 (7일 지나면 자동 정리되는 실시간/마감용)
 AUTO_HEADERS = [
@@ -62,7 +63,7 @@ AUTO_HEADERS = [
 for _bm in SHEET_BM_LIST:
     AUTO_HEADERS.extend([f"{_bm}_홈", f"{_bm}_무", f"{_bm}_원"])
 
-# 2) 18시고정배당 시트 헤더 (삭제 없이 영구 누적되는 검증/통계용)
+# 2) 18시고정배당 시트 헤더 (영구 누적: 자동 7개사 + 피나클 마감 + 스마트폰AI 3개사 빈칸)
 FIXED18_HEADERS = [
     "event_id", "리그명", "경기날짜", "시작시간(KST)", "commence_utc",
     "홈팀(영문)", "원정팀(영문)", "홈팀(한글)", "원정팀(한글)", "18시수집시각(KST)",
@@ -70,6 +71,8 @@ FIXED18_HEADERS = [
 for _bm in SHEET_BM_LIST:
     FIXED18_HEADERS.extend([f"{_bm}_홈", f"{_bm}_무", f"{_bm}_원"])
 FIXED18_HEADERS.extend(["마감수집시각(KST)", "피나클마감_홈", "피나클마감_무", "피나클마감_원"])
+for _ai_bm in AI_3_BM_LIST:
+    FIXED18_HEADERS.extend([f"{_ai_bm}_홈", f"{_ai_bm}_무", f"{_ai_bm}_원"])
 
 MAP_HEADERS = ["영문팀명", "시트한글팀명", "리그명"]
 
@@ -95,6 +98,12 @@ def lookup_kr_team(en_name, league, exact_map, fallback_map):
     if not key_en:
         return ""
     return exact_map.get((key_en, key_lg)) or fallback_map.get(key_en, "")
+
+
+def ensure_grid_size(ws, min_rows, min_cols):
+    cur_r, cur_c = ws.row_count, ws.col_count
+    if cur_r < min_rows or cur_c < min_cols:
+        ws.resize(rows=max(cur_r, min_rows), cols=max(cur_c, min_cols))
 
 
 def main():
@@ -129,8 +138,9 @@ def main():
             if en_k not in fallback_map:
                 fallback_map[en_k] = kr_v
 
-    # 2) 피나클자동 시트 로드 및 헤더 확인
+    # 2) 피나클자동 시트 로드 및 열/헤더 확인
     ws_auto = ss.worksheet("피나클자동")
+    ensure_grid_size(ws_auto, 1000, len(AUTO_HEADERS))
     all_vals = ws_auto.get_all_values()
     end_col = col_num_to_letter(len(AUTO_HEADERS))
     if not all_vals or all_vals[0][:3] != AUTO_HEADERS[:3]:
@@ -138,18 +148,23 @@ def main():
         ws_auto.update(f"A1:{end_col}1", [AUTO_HEADERS], value_input_option="USER_ENTERED")
         all_vals = [AUTO_HEADERS]
 
-    # 3) 18시고정배당 시트 로드 (영구 누적, 삭제 없음)
+    # 3) 18시고정배당 시트 로드 (영구 누적, 44열 자동 확장 + AI 3개사 값 보존)
     try:
         ws_fixed18 = ss.worksheet("18시고정배당")
     except gspread.WorksheetNotFound:
         ws_fixed18 = ss.add_worksheet(title="18시고정배당", rows=1000, cols=len(FIXED18_HEADERS))
 
+    ensure_grid_size(ws_fixed18, 1000, len(FIXED18_HEADERS))
     fixed_all_vals = ws_fixed18.get_all_values()
     fixed_end_col = col_num_to_letter(len(FIXED18_HEADERS))
     fixed18_dirty = False
+
     if not fixed_all_vals or fixed_all_vals[0][:3] != FIXED18_HEADERS[:3]:
         ws_fixed18.update(f"A1:{fixed_end_col}1", [FIXED18_HEADERS], value_input_option="USER_ENTERED")
         fixed_all_vals = [FIXED18_HEADERS]
+    elif len(fixed_all_vals[0]) < len(FIXED18_HEADERS):
+        ws_fixed18.update(f"A1:{fixed_end_col}1", [FIXED18_HEADERS], value_input_option="USER_ENTERED")
+        fixed_all_vals[0] = FIXED18_HEADERS
 
     fixed18_rows = []
     for r in fixed_all_vals[1:]:
@@ -358,22 +373,27 @@ def main():
                 elif ev_id in fixed18_event_ids:
                     r[1] = "18시완료"
 
-                # (2) 18시고정배당 시트 신규 추가 (18시 고정 대상 경기만, 이후 18시 배당은 덮어쓰지 않음)
+                # (2) 18시고정배당 시트 신규 추가 (자동 7개사 기입 + AI 3개사 9칸은 빈칸으로 확보)
                 if ev_id in fixed18_event_ids and ev_id not in fixed18_map:
                     kr_h = lookup_kr_team(en_h, r[2], exact_map, fallback_map)
                     kr_a = lookup_kr_team(en_a, r[2], exact_map, fallback_map)
-                    new_fixed = [
-                        ev_id,
-                        r[2],
-                        r[3],
-                        r[4],
-                        r[5],
-                        en_h,
-                        en_a,
-                        kr_h,
-                        kr_a,
-                        now_kst_str,
-                    ] + [""] * (len(SHEET_BM_LIST) * 3) + ["", "", "", ""]
+                    new_fixed = (
+                        [
+                            ev_id,
+                            r[2],
+                            r[3],
+                            r[4],
+                            r[5],
+                            en_h,
+                            en_a,
+                            kr_h,
+                            kr_a,
+                            now_kst_str,
+                        ]
+                        + [""] * (len(SHEET_BM_LIST) * 3)
+                        + ["", "", "", ""]
+                        + [""] * (len(AI_3_BM_LIST) * 3)
+                    )
 
                     for sheet_bm, (oh, od, oa) in extracted_odds.items():
                         bm_idx = SHEET_BM_LIST.index(sheet_bm)
@@ -387,7 +407,7 @@ def main():
                     fixed18_added_cnt += 1
                     fixed18_dirty = True
 
-                # (3) 18시고정배당 시트에 직전 피나클 마감 배당 보조 기록 (18시 배당은 유지)
+                # (3) 18시고정배당 시트에 직전 피나클 마감 배당 보조 기록 (18시 배당 & AI 3개사는 유지)
                 if (ev_id in closing_event_ids or mins_left <= 35) and ev_id in fixed18_map:
                     if "pinnacle" in extracted_odds:
                         fr = fixed18_rows[fixed18_map[ev_id]]
@@ -413,14 +433,16 @@ def main():
 
     # 8) 피나클자동 시트 일괄 반영 (시작시간 순 정렬)
     kept_rows.sort(key=lambda x: x[5])
-    ws_auto.clear()
     out_all = [AUTO_HEADERS] + kept_rows
+    ensure_grid_size(ws_auto, len(out_all) + 50, len(AUTO_HEADERS))
+    ws_auto.clear()
     ws_auto.update(f"A1:{end_col}{len(out_all)}", out_all, value_input_option="USER_ENTERED")
 
-    # 9) 18시고정배당 시트 반영 (변경 있을 때만 덮어쓰기, clear 없이 영구 누적 안전 저장)
+    # 9) 18시고정배당 시트 반영 (AI 3개사 9칸까지 함께 정렬·보존)
     if fixed18_dirty:
         fixed18_rows.sort(key=lambda x: x[4])
         out_fixed = [FIXED18_HEADERS] + fixed18_rows
+        ensure_grid_size(ws_fixed18, len(out_fixed) + 200, len(FIXED18_HEADERS))
         ws_fixed18.update(f"A1:{fixed_end_col}{len(out_fixed)}", out_fixed, value_input_option="USER_ENTERED")
 
     print(
