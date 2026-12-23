@@ -1,5 +1,7 @@
 import os
 import importlib
+from datetime import datetime, timedelta, timezone
+import requests
 import streamlit as st
 import tabs.tab1_input as t1
 import tabs.tab2_scanner as t2
@@ -39,6 +41,28 @@ st.set_page_config(
     page_icon="⚽",
     layout="wide"
 )
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def fetch_odds_api_quota(api_key):
+    """The Odds API 무료 /sports 엔드포인트로 남은 크레딧 실시간 조회 (크레딧 0 소모)"""
+    if not api_key:
+        return None
+    try:
+        resp = requests.get(
+            "https://api.the-odds-api.com/v4/sports/",
+            params={"apiKey": api_key},
+            timeout=10,
+        )
+        if resp.status_code == 200:
+            rem = resp.headers.get("x-requests-remaining")
+            used = resp.headers.get("x-requests-used")
+            checked_kst = (datetime.now(timezone.utc) + timedelta(hours=9)).strftime("%m/%d %H:%M")
+            return {"remaining": rem, "used": used, "checked_at": checked_kst}
+    except Exception:
+        pass
+    return None
+
 
 # 새 업체 순서 적용 (ladbrokes -> unibet 순서 변경, 총 11개사)
 BOOKMAKERS = [
@@ -104,6 +128,29 @@ with st.sidebar:
                 pass
         st.cache_data.clear()
         st.rerun()
+
+    st.markdown("---")
+    st.subheader("📊 Odds API 크레딧")
+    _odds_api_key = st.secrets.get("ODDS_API_KEY", "")
+    _quota = fetch_odds_api_quota(_odds_api_key)
+    if _quota and _quota["remaining"] is not None:
+        try:
+            rem_i = int(float(_quota["remaining"]))
+            used_i = int(float(_quota["used"] or 0))
+            total_i = max(rem_i + used_i, 1)
+            c_q1, c_q2 = st.columns(2)
+            c_q1.metric("남은 크레딧", f"{rem_i}")
+            c_q2.metric("이번 달 사용", f"{used_i}")
+            st.progress(min(1.0, max(0.0, rem_i / total_i)))
+            st.caption(f"기준: {_quota['checked_at']} · 조회 시 0 소모 (매월 1일 초기화)")
+            if rem_i <= 80:
+                st.warning("⚠️ 남은 크레딧이 80 이하입니다.")
+        except Exception:
+            st.caption(f"남음: {_quota['remaining']} / 사용: {_quota['used']}")
+    elif not _odds_api_key:
+        st.caption("Secrets에 `ODDS_API_KEY`가 등록되어 있지 않습니다.")
+    else:
+        st.caption("크레딧 정보를 불러오지 못했습니다.")
 
 # 8개 탭 구성 (스카우팅 리포트 & 팀명 일괄 수정 추가)
 tab_input, tab_scanner, tab_analysis, tab_team_stats, tab_h2h, tab_top20, tab_scouting, tab_admin = st.tabs([
