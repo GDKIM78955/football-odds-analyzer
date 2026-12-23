@@ -281,13 +281,11 @@ def _parse_ai3_from_text(raw_text, gemini_api_key, ref_teams):
     if not txt:
         return [], "붙여넣은 스마트폰 AI 배당 내용이 비어 있습니다."
 
-    # 1) JSON 배열 형태면 즉시 파싱 (API 호출 0)
     if txt.startswith("[") or txt.startswith("{") or "```json" in txt.lower():
         parsed, _ = _parse_json_array_robust(txt)
         if parsed:
             return parsed, None
 
-    # 2) 일반 줄글/표/복사 텍스트는 Gemini 텍스트 파싱으로 정확히 구조화
     if not gemini_api_key:
         return [], "일반 텍스트 파싱을 위해 Secrets에 `GEMINI_API_KEY`가 필요합니다."
 
@@ -312,8 +310,8 @@ def _parse_ai3_from_text(raw_text, gemini_api_key, ref_teams):
         return [], f"스마트폰 AI 텍스트 파싱 오류: {e}"
 
 
-def _parse_ai3_from_sheet(spreadsheet_id, sheet_name):
-    """구글 시트(기본: AI배당)에서 스마트폰 AI 3개사 배당 로드"""
+def _parse_ai3_from_sheet(spreadsheet_id, sheet_name, start_dt=None, end_dt=None):
+    """구글 시트(기본: 18시고정배당)에서 스마트폰 AI 3개사 배당 로드 (한글팀 비면 영문팀 폴백 + 날짜 필터)"""
     df_s = load_sheet_data(sheet_name, spreadsheet_id)
     if df_s is None or df_s.empty:
         return [], f"'{sheet_name}' 시트에 데이터가 없거나 시트가 존재하지 않습니다."
@@ -329,15 +327,23 @@ def _parse_ai3_from_sheet(spreadsheet_id, sheet_name):
 
     c_lg = _get_col(["리그명", "리그", "league"])
     c_dt = _get_col(["경기날짜", "날짜", "date"])
-    c_hm = _get_col(["홈팀(한글)", "홈팀", "home", "홈팀(영문)"])
-    c_aw = _get_col(["원정팀(한글)", "원정팀", "away", "원정팀(영문)"])
+    c_hm_kr = _get_col(["홈팀(한글)", "홈팀"])
+    c_hm_en = _get_col(["홈팀(영문)", "home"])
+    c_aw_kr = _get_col(["원정팀(한글)", "원정팀"])
+    c_aw_en = _get_col(["원정팀(영문)", "away"])
 
     items = []
     for _, r in df_s.iterrows():
-        hm = str(r.get(c_hm, "")).strip() if c_hm else ""
-        aw = str(r.get(c_aw, "")).strip() if c_aw else ""
+        dt_str = str(r.get(c_dt, "")).strip() if c_dt else ""
+        dt_obj = _parse_date_safe(dt_str)
+        if start_dt and end_dt and dt_obj and not (start_dt <= dt_obj <= end_dt):
+            continue
+
+        hm = (str(r.get(c_hm_kr, "")).strip() if c_hm_kr else "") or (str(r.get(c_hm_en, "")).strip() if c_hm_en else "")
+        aw = (str(r.get(c_aw_kr, "")).strip() if c_aw_kr else "") or (str(r.get(c_aw_en, "")).strip() if c_aw_en else "")
         if not hm or not aw:
             continue
+
         odds = {}
         for bm in AI_3_BMS:
             ch = _get_col([f"{bm}_홈", f"{bm}홈", f"{bm}_h"])
@@ -348,10 +354,11 @@ def _parse_ai3_from_sheet(spreadsheet_id, sheet_name):
             oa = _safe_odd(r.get(ca, "")) if ca else 0.0
             if oh >= 1.01 and od >= 1.01 and oa >= 1.01:
                 odds[bm] = [oh, od, oa]
+
         if odds:
             items.append({
                 "league": str(r.get(c_lg, "")).strip() if c_lg else "",
-                "date": str(r.get(c_dt, "")).strip() if c_dt else "",
+                "date": dt_str,
                 "home": hm,
                 "away": aw,
                 "odds": odds,
@@ -410,6 +417,8 @@ def _merge_ai3_items_into_df(
 
 
 def _create_ai3_template_sheet(spreadsheet_id, sheet_name):
+    if sheet_name == "18시고정배당":
+        return True, "'18시고정배당'은 자동 업데이터가 AJ~AR열(10x10·stake·bet365)을 자동으로 관리합니다."
     client = get_gspread_client()
     if not client:
         return False, "구글 시트 연결 실패"
@@ -456,7 +465,7 @@ def render_hybrid_scanner(spreadsheet_id, overseas_bookmakers):
         st.session_state.hybrid_custom_map = {}
 
     st.info(
-        "💡 **하이브리드 입력 (크레딧 0 소모):** `18시고정배당` 시트의 7개사 + 스마트폰 AI 3개사(`10x10`, `stake`, `bet365`) + "
+        "💡 **하이브리드 입력 (크레딧 0 소모):** `18시고정배당` 시트의 자동 7개사 + 스마트폰 AI 3개사(`10x10`, `stake`, `bet365`) + "
         "배트맨 스샷(승무패 배당 + 핸디캡·언오버 기준선만)을 한 검토표에 모아 수정 후 `라운드스캔`에 저장합니다."
     )
 
@@ -562,38 +571,38 @@ def render_hybrid_scanner(spreadsheet_id, overseas_bookmakers):
             st.markdown("##### 3️⃣ 스마트폰 AI 3개사(`10x10`, `stake`, `bet365`) 소스")
             ai3_mode = st.radio(
                 "3개사 입력 방식",
-                ["📋 텍스트/표 복붙", "📄 구글 시트 탭"],
+                ["📄 구글 시트 탭", "📋 텍스트/표 복붙"],
                 horizontal=True,
                 key="hyb_ai3_mode",
             )
-            if ai3_mode == "📋 텍스트/표 복붙":
+            if ai3_mode == "📄 구글 시트 탭":
+                cs1, cs2 = st.columns([2, 1.3])
+                ai3_sheet = cs1.text_input("AI 3개사 시트 탭명", value="18시고정배당", key="hyb_ai3_sheet")
+                cs2.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+                if cs2.button("📄 별도 시트 생성", use_container_width=True, key="btn_hyb_create_ai3_sheet"):
+                    ok, msg = _create_ai3_template_sheet(spreadsheet_id, ai3_sheet.strip() or "18시고정배당")
+                    if ok:
+                        st.info(msg)
+                    else:
+                        st.error(msg)
+                st.caption("기본값 **`18시고정배당`** 시트의 AJ~AR열(`10x10`, `stake`, `bet365`)을 위 날짜 범위로 자동 조회합니다.")
+            else:
                 st.text_area(
                     "스마트폰 AI가 정리해 준 3개사 배당 붙여넣기",
                     height=135,
                     placeholder="예)\n아스널 vs 첼시 | 10x10 1.88/3.50/4.00 | stake 1.90/3.55/3.95 | bet365 1.85/3.50/4.10\n(표, JSON, 일반 텍스트 모두 가능 — 위 ① 또는 ③ 버튼 클릭)",
                     key="hyb_ai3_text",
                 )
-            else:
-                cs1, cs2 = st.columns([2, 1.3])
-                ai3_sheet = cs1.text_input("AI 3개사 시트 탭명", value="AI배당", key="hyb_ai3_sheet")
-                cs2.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
-                if cs2.button("📄 템플릿 시트 생성", use_container_width=True, key="btn_hyb_create_ai3_sheet"):
-                    ok, msg = _create_ai3_template_sheet(spreadsheet_id, ai3_sheet.strip() or "AI배당")
-                    if ok:
-                        st.success(msg)
-                    else:
-                        st.error(msg)
-                st.caption("컬럼: `리그명, 경기날짜, 홈팀, 원정팀, 10x10_홈/무/원, stake_홈/무/원, bet365_홈/무/원`")
 
     # 상단 3개 버튼 실제 동작 처리
     def _run_ai3_load(df_in):
-        mode = st.session_state.get("hyb_ai3_mode", "📋 텍스트/표 복붙")
+        mode = st.session_state.get("hyb_ai3_mode", "📄 구글 시트 탭")
         if mode == "📋 텍스트/표 복붙":
             raw_t = st.session_state.get("hyb_ai3_text", "")
             items, err = _parse_ai3_from_text(raw_t, gemini_api_key, existing_teams)
         else:
-            s_nm = str(st.session_state.get("hyb_ai3_sheet", "AI배당")).strip() or "AI배당"
-            items, err = _parse_ai3_from_sheet(spreadsheet_id, s_nm)
+            s_nm = str(st.session_state.get("hyb_ai3_sheet", "18시고정배당")).strip() or "18시고정배당"
+            items, err = _parse_ai3_from_sheet(spreadsheet_id, s_nm, start_dt=start_dt, end_dt=end_dt)
         if err:
             return df_in, 0, 0, err
         df_out, m_cnt, a_cnt = _merge_ai3_items_into_df(
@@ -624,7 +633,7 @@ def render_hybrid_scanner(spreadsheet_id, overseas_bookmakers):
         if err3:
             st.warning(err3)
         elif m_cnt + a_cnt == 0:
-            st.warning("인식된 3개사(10x10, stake, bet365) 배당이 없습니다.")
+            st.warning("선택한 날짜 범위에서 채워진 3개사(10x10, stake, bet365) 배당이 아직 없습니다.")
         else:
             st.session_state.hybrid_scan_df = df_out
             st.success(f"✅ 스마트폰 AI 3개사 반영 완료! (기존 경기 매칭 {m_cnt}건 / 신규 추가 {a_cnt}건)")
@@ -644,10 +653,9 @@ def render_hybrid_scanner(spreadsheet_id, overseas_bookmakers):
             elif err7:
                 msgs.append(f"7개사 안내({err7})")
 
-            # AI 3개사 소스가 채워져 있으면 이어서 병합
             has_ai3_input = (
                 (st.session_state.get("hyb_ai3_mode") == "📋 텍스트/표 복붙" and str(st.session_state.get("hyb_ai3_text", "")).strip())
-                or st.session_state.get("hyb_ai3_mode") == "📄 구글 시트 탭"
+                or st.session_state.get("hyb_ai3_mode", "📄 구글 시트 탭") == "📄 구글 시트 탭"
             )
             if has_ai3_input:
                 df_tmp, m_cnt, a_cnt, err3 = _run_ai3_load(df_tmp)
@@ -655,6 +663,8 @@ def render_hybrid_scanner(spreadsheet_id, overseas_bookmakers):
                     msgs.append(f"AI 3개사 매칭 {m_cnt}건/신규 {a_cnt}건")
                 elif err3:
                     msgs.append(f"AI 3개사({err3})")
+                else:
+                    msgs.append("AI 3개사 미입력(0건)")
 
         st.session_state.hybrid_scan_df = df_tmp
         if df_tmp.empty:
