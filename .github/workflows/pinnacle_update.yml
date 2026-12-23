@@ -1,9 +1,6 @@
 name: Pinnacle Odds Auto Updater
 
 on:
-  schedule:
-    # 혼잡 시간(:00, :05)을 피해 매시 17분·47분 실행 (경기 없으면 API 0회 호출 후 즉시 종료)
-    - cron: "17,47 * * * *"
   workflow_dispatch:
 
 jobs:
