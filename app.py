@@ -11,6 +11,7 @@ import tabs.tab5_h2h as t5
 import tabs.tab7_top20 as t7
 import tabs.tab8_scouting as t8
 import tabs.tab9_admin as t9
+import tabs.tab10_fixed18 as t10
 
 # 하위 폴더(tabs/) 파일이 수정되었을 때 서버 재부팅 없이 즉시 자동 반영되도록 감지
 _TAB_MODULES = [
@@ -22,6 +23,7 @@ _TAB_MODULES = [
     ("tabs/tab7_top20.py", t7),
     ("tabs/tab8_scouting.py", t8),
     ("tabs/tab9_admin.py", t9),
+    ("tabs/tab10_fixed18.py", t10),
 ]
 if "_tab_mtimes" not in st.session_state:
     st.session_state._tab_mtimes = {}
@@ -152,8 +154,8 @@ with st.sidebar:
     else:
         st.caption("크레딧 정보를 불러오지 못했습니다.")
 
-# 8개 탭 구성 (스카우팅 리포트 & 팀명 일괄 수정 추가)
-tab_input, tab_scanner, tab_analysis, tab_team_stats, tab_h2h, tab_top20, tab_scouting, tab_admin = st.tabs([
+# 9개 탭 구성 (18시 고정 배당 적중률 판독기 추가)
+tab_input, tab_scanner, tab_analysis, tab_team_stats, tab_h2h, tab_top20, tab_scouting, tab_admin, tab_fixed18 = st.tabs([
     "📝 경기 데이터 입력 & 저장",
     "📡 라운드 경기 자동 스캐너 & 추천픽",
     "📊 11개사 동일 배당 분석",
@@ -161,7 +163,8 @@ tab_input, tab_scanner, tab_analysis, tab_team_stats, tab_h2h, tab_top20, tab_sc
     "⚔️ 홈 vs 원정 맞대결 종합분석",
     "🏆 당일 최우선 TOP 20 픽",
     "📋 팀 종합 스카우팅 리포트",
-    "🛠️ 시트 팀명 일괄 수정"
+    "🛠️ 시트 팀명 일괄 수정",
+    "🎯 18시 배당 적중률 판독기"
 ])
 
 with tab_input:
@@ -187,3 +190,6 @@ with tab_scouting:
 
 with tab_admin:
     t9.render_tab9_admin(SPREADSHEET_ID, BOOKMAKERS)
+
+with tab_fixed18:
+    t10.render_tab10(SPREADSHEET_ID)
