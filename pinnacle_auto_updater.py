@@ -126,10 +126,14 @@ def main():
     # 4) 무료 /events API로 12개 리그 향후 48시간 경기 일정 수집 (크레딧 0 소모)
     horizon_utc = now_utc + timedelta(hours=48)
     new_events_cnt = 0
+    last_rem, last_used = "?", "?"
+
     for lg_name, sport_key in LEAGUE_TO_API_KEY.items():
         ev_url = f"https://api.the-odds-api.com/v4/sports/{sport_key}/events"
         try:
             resp = requests.get(ev_url, params={"apiKey": odds_api_key}, timeout=15)
+            last_rem = resp.headers.get("x-requests-remaining", last_rem)
+            last_used = resp.headers.get("x-requests-used", last_used)
             if resp.status_code != 200:
                 continue
             events = resp.json()
@@ -164,8 +168,11 @@ def main():
             kept_rows.append(new_row)
             new_events_cnt += 1
 
-    # 5) 경기 시작 여부 체크 + 배당 갱신이 필요한 리그만 선별
+    # 5) 경기 시작 여부 체크 + 초기 1회(24h 내) / 마감 1회(35분 내) 대상 리그만 선별
     needed_leagues = set()
+    initial_event_ids = set()
+    closing_event_ids = set()
+
     for r in kept_rows:
         c_utc = parse_utc(r[5])
         if not c_utc:
@@ -174,11 +181,19 @@ def main():
             r[1] = "잠금"
             continue
 
+        status = str(r[1]).strip()
         mins_left = (c_utc - now_utc).total_seconds() / 60.0
-        has_pinnacle = bool(str(r[9]).strip())
-        if mins_left <= 75 or (mins_left <= 1440 and not has_pinnacle):
+
+        # 마감 1회: 킥오프 35분 이내이며 아직 마감 수집 전인 경기
+        if mins_left <= 35 and status != "마감완료":
             if r[2] in LEAGUE_TO_API_KEY:
                 needed_leagues.add(r[2])
+                closing_event_ids.add(r[0])
+        # 초기 1회: 킥오프 24시간 이내이며 아직 1번도 배당 조회 안 한 '대기' 경기
+        elif mins_left <= 1440 and status == "대기":
+            if r[2] in LEAGUE_TO_API_KEY:
+                needed_leagues.add(r[2])
+                initial_event_ids.add(r[0])
 
     # 6) 필요한 리그만 골라서 7개사(10개 키) 배당 1회 호출 (리그당 1크레딧)
     updated_cnt = 0
@@ -195,12 +210,13 @@ def main():
             }
             try:
                 resp = requests.get(odds_url, params=params, timeout=15)
-                rem = resp.headers.get("x-requests-remaining", "?")
+                last_rem = resp.headers.get("x-requests-remaining", last_rem)
+                last_used = resp.headers.get("x-requests-used", last_used)
                 if resp.status_code != 200:
                     print(f"[{lg_name}] 배당 API 오류: {resp.status_code}")
                     continue
                 data = resp.json()
-                print(f"[{lg_name}] 7개사(10키) 배당 조회 완료 (남은 무료 횟수: {rem})")
+                print(f"[{lg_name}] 7개사(10키) 배당 조회 완료 (남은 크레딧: {last_rem} / 사용: {last_used})")
             except Exception as e:
                 print(f"[{lg_name}] 요청 실패: {e}")
                 continue
@@ -215,6 +231,7 @@ def main():
                     r[1] = "잠금"
                     continue
 
+                mins_left = (c_utc - now_utc).total_seconds() / 60.0
                 en_h, en_a = r[6], r[7]
                 changed = False
                 filled_this_ev = set()
@@ -251,9 +268,22 @@ def main():
                             changed = True
 
                 if changed:
-                    r[1] = "갱신중"
                     r[8] = now_kst_str
                     updated_cnt += 1
+                    if mins_left <= 35:
+                        r[1] = "마감완료"
+                    elif str(r[1]).strip() != "마감완료":
+                        r[1] = "초기완료"
+
+            # 조회 대상이었던 경기에 배당이 미제공된 경우에도 무한 재호출 방지
+            for r in kept_rows:
+                if r[2] != lg_name:
+                    continue
+                if r[0] in closing_event_ids and str(r[1]).strip() not in ("잠금", "마감완료"):
+                    r[1] = "마감완료"
+                elif r[0] in initial_event_ids and str(r[1]).strip() == "대기":
+                    r[1] = "초기완료"
+
             time.sleep(0.2)
     else:
         print("배당 갱신 대상 리그 없음 (API 0회 소모).")
@@ -264,7 +294,10 @@ def main():
     out_all = [AUTO_HEADERS] + kept_rows
     ws_auto.update(f"A1:{end_col}{len(out_all)}", out_all, value_input_option="USER_ENTERED")
 
-    print(f"완료: 신규일정 +{new_events_cnt} / 7일초과 정리 -{removed_cnt} / 배당갱신 {updated_cnt}경기")
+    print(
+        f"완료: 신규일정 +{new_events_cnt} / 7일초과 정리 -{removed_cnt} / "
+        f"배당갱신 {updated_cnt}경기 | Odds API 크레딧 남음: {last_rem} (사용: {last_used})"
+    )
 
 
 if __name__ == "__main__":
