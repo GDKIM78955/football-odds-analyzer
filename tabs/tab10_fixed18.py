@@ -3,9 +3,11 @@ import pandas as pd
 from datetime import datetime
 from database import get_gspread_client, load_sheet_data, clear_sheet_cache
 
-FIXED18_BOOKMAKERS = [
+AUTO_7_BOOKMAKERS = [
     "pinnacle", "1xbet", "william hill", "betway", "bwin", "unibet", "ladbrokes"
 ]
+AI_3_BOOKMAKERS = ["10x10", "stake", "bet365"]
+FIXED18_BOOKMAKERS = AUTO_7_BOOKMAKERS + AI_3_BOOKMAKERS
 
 ODD_BUCKETS = [
     (1.30, "1.01 ~ 1.30"),
@@ -127,15 +129,12 @@ def _match_result(league, dt_fixed, kr_h, kr_a, idx_by_pair):
     if not candidates:
         return None
 
-    # 1순위: 같은 리그 + 날짜 정확 일치
     for c in candidates:
         if c["league"] == league and dt_fixed and c["date"] == dt_fixed:
             return c
-    # 2순위: 같은 리그 + 날짜 ±1일 이내 (새벽 경기 날짜 차이 보정)
     for c in candidates:
         if c["league"] == league and dt_fixed and c["date"] and abs((c["date"] - dt_fixed).days) <= 1:
             return c
-    # 3순위: 리그명 표기 차이 대비, 날짜 ±1일 이내
     for c in candidates:
         if dt_fixed and c["date"] and abs((c["date"] - dt_fixed).days) <= 1:
             return c
@@ -174,7 +173,6 @@ def _save_team_mappings_and_sync(spreadsheet_id, new_mappings):
                 existing_keys.add((en.lower(), lg))
                 added += 1
 
-        # 18시고정배당 시트의 H열(홈팀 한글), I열(원정팀 한글) 빈칸 즉시 반영
         ws_fixed = ss.worksheet("18시고정배당")
         f_vals = ws_fixed.get_all_values()
         batch_reqs = []
@@ -223,10 +221,10 @@ def _calc_fav_info(oh, od, oa):
 
 
 def render_tab10(spreadsheet_id):
-    st.subheader("🎯 18시 고정 배당 적중률 판독기 (7개 업체 · 배당구간 · 마감흐름 검증)")
+    st.subheader("🎯 18시 고정 배당 적중률 판독기 (해외 10개사 · 배당구간 · 마감흐름 검증)")
     st.caption(
-        "매일 한국시간 18:00에 자동 누적되는 `18시고정배당` 시트와 `경기내용` 최종 스코어를 연동해 "
-        "업체별·배당구간별·리그별 적중률과 18시 대비 킥오프 직전 배당 흐름을 검증합니다."
+        "매일 18:00 자동 수집되는 7개사와 스마트폰 AI가 채운 3개사(`10x10`, `stake`, `bet365`)를 "
+        "`경기내용` 최종 스코어와 연동해 업체별·배당구간별·리그별 적중률과 마감 배당 흐름을 검증합니다."
     )
 
     df_fixed = load_sheet_data("18시고정배당", spreadsheet_id)
@@ -237,7 +235,7 @@ def render_tab10(spreadsheet_id):
         st.info(
             "📭 아직 `18시고정배당` 시트에 누적된 경기가 없습니다.\n\n"
             "매일 한국시간 **오후 6시(18:00)**에 향후 24시간 경기가 자동으로 수집되며, "
-            "경기가 쌓이고 `경기내용` 시트에 결과가 입력되면 이곳에서 적중률 통계가 자동으로 계산됩니다."
+            "경기가 쌓이고 `경기내용` 시트에 결과가 입력되면 이곳에서 10개사 적중률 통계가 자동으로 계산됩니다."
         )
         return
 
@@ -246,7 +244,7 @@ def render_tab10(spreadsheet_id):
 
     # 1) 18시고정배당 레코드 정제 + 팀명매핑/경기내용 결과 매칭
     records = []
-    unmapped_teams = {}  # (en_name, league) -> count
+    unmapped_teams = {}
 
     for _, row in df_fixed.iterrows():
         ev_id = str(row.get("event_id", "")).strip()
@@ -329,7 +327,7 @@ def render_tab10(spreadsheet_id):
     pin_fav_rate = f"{(pin_fav_hits / pin_fav_tot * 100):.1f}%" if pin_fav_tot > 0 else "-"
     k4.metric("피나클 18시 정배 적중률", pin_fav_rate, f"{pin_fav_hits}/{pin_fav_tot}" if pin_fav_tot else None)
 
-    # 2) 미매핑 영문팀 원클릭 정리 (미매핑이 있을 때만 자동 펼침)
+    # 2) 미매핑 영문팀 원클릭 정리
     with st.expander(f"🔗 미매핑 영문팀 원클릭 한글 연결 ({unmapped_cnt}팀 대기)", expanded=(unmapped_cnt > 0)):
         if unmapped_cnt == 0:
             st.success("✅ 현재 `18시고정배당`에 등록된 모든 팀의 한글 매핑이 완료되었습니다.")
@@ -373,7 +371,7 @@ def render_tab10(spreadsheet_id):
     leagues_avail = ["전체"] + sorted({r["league"] for r in records if r["league"]})
     fc1, fc2 = st.columns(2)
     sel_league = fc1.selectbox("분석 대상 리그", leagues_avail, index=0, key="t10_filter_league")
-    sel_bm = fc2.selectbox("상세 분석 기준 업체 (7개사)", FIXED18_BOOKMAKERS, index=0, key="t10_filter_bm")
+    sel_bm = fc2.selectbox("상세 분석 기준 업체 (자동 7개사 + AI 3개사)", FIXED18_BOOKMAKERS, index=0, key="t10_filter_bm")
 
     filtered_recs = [r for r in records if sel_league == "전체" or r["league"] == sel_league]
     filtered_matched = [r for r in filtered_recs if r["status"] == "결과매칭"]
@@ -384,8 +382,8 @@ def render_tab10(spreadsheet_id):
             "경기가 끝나고 `경기내용` 시트에 최종 스코어를 입력하면 아래 4가지 적중률 통계가 자동으로 채워집니다."
         )
     else:
-        # [통계 1] 7개 업체별 18시 정배 적중률 & ROI 비교
-        st.markdown("### 1️⃣ 7개 업체별 18시 정배 적중률 & 수익률(ROI) 비교")
+        # [통계 1] 10개 업체별 18시 정배 적중률 & ROI 비교
+        st.markdown("### 1️⃣ 해외 10개사별 18시 정배 적중률 & 수익률(ROI) 비교")
         bm_rows = []
         for bm in FIXED18_BOOKMAKERS:
             n_tot, fav_hit, mid_hit, dog_hit = 0, 0, 0, 0
@@ -408,6 +406,7 @@ def render_tab10(spreadsheet_id):
                 exp_fav_pct = fav_prob_sum / n_tot
                 roi_pct = ((fav_ret - n_tot) / n_tot) * 100.0
                 bm_rows.append({
+                    "구분": "자동(7)" if bm in AUTO_7_BOOKMAKERS else "AI(3)",
                     "배당 업체": bm,
                     "표본(경기)": n_tot,
                     "정배 적중": f"{fav_hit}승 ({actual_fav_pct:.1f}%)",
@@ -477,8 +476,9 @@ def render_tab10(spreadsheet_id):
             })
         if b_rows:
             st.dataframe(pd.DataFrame(b_rows), use_container_width=True, hide_index=True)
+        else:
+            st.caption(f"[{sel_bm}] 배당이 기록된 종료 경기가 아직 없습니다.")
 
-        # 홈승/무승부/원정승 요약
         s_rows = []
         for s_name in ("홈승", "무승부", "원정승"):
             ss_i = side_stats[s_name]
