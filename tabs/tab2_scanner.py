@@ -4,6 +4,7 @@ import pandas as pd
 import numpy as np
 from database import load_sheet_data
 from auto_scanner import render_auto_scanner, col_num_to_letter
+from hybrid_scanner import render_hybrid_scanner
 
 # 구글 시트 '라운드스캔' 탭의 기본 열 순서 (unibet, ladbrokes 추가 -> 10개사)
 DEFAULT_SCAN_SHEET_OBMS = [
@@ -249,6 +250,7 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
         "스캔 경기 입력 방식",
         [
             "🤖 [자동화] API(7개사) + 스샷 AI ➔ 검토표 일괄 저장 (신규 ⭐)",
+            "🧩 [하이브리드] 18시 7개사 + 스마트폰AI 3개사 + 배트맨 스샷 (신규 ✨)",
             "🚀 [2단계 분할 입력] 와이즈토토 먼저 모아서 ➔ 해외 배당 순차 입력",
             "⚡ [1경기 직접 등록 및 기존 배당/기준점 수정]"
         ],
@@ -256,7 +258,10 @@ def render_tab2(spreadsheet_id, bookmakers, overseas_bookmakers, tol):
         key="scan_input_mode_radio"
     )
 
-    if "자동화" in scan_input_mode:
+    if "하이브리드" in scan_input_mode:
+        render_hybrid_scanner(spreadsheet_id, overseas_bookmakers)
+
+    elif "자동화" in scan_input_mode:
         render_auto_scanner(spreadsheet_id, overseas_bookmakers)
 
     elif "2단계 분할 입력" in scan_input_mode:
