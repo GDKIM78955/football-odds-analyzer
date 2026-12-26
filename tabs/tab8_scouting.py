@@ -1759,8 +1759,8 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
     """
 
 
-def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
-    """네이버 블로그/카페용 개별 팀 종합 스카우팅 리포트 (42열 단일 테이블 + 안전도·리그편차 통합)"""
+def generate_naver_scouting_infographic(rpt, theme_mode="dark", cafe_mode=False):
+    """네이버 블로그/카페용 개별 팀 종합 스카우팅 리포트 (42열 단일 테이블 + 카페 전용 게이지바/배지 모드 지원)"""
     is_dark = (theme_mode == "dark")
 
     p = {
@@ -1795,7 +1795,7 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
         bg = "#2563eb" if res_ch == "승" else ("#10b981" if res_ch == "무" else "#e11d48")
         recent_cells += f"<span style='display: inline-block; background-color: {bg}; color: #ffffff; font-size: 12px; font-weight: 800; padding: 4px 8px; border-radius: 5px; margin-left: 3px;'>{res_ch}</span>"
 
-    logo_src = rpt.get("logo_src", "")
+    logo_src = "" if cafe_mode else rpt.get("logo_src", "")
     is_transparent = rpt.get("logo_transparent", True)
     if logo_src:
         title_colspan = 27
@@ -1857,6 +1857,94 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
     compare_note = f" (🔵 {rpt['team']} vs 🔴 {rpt['compare_team']})" if rpt.get("compare_team") else f" (🔵 {rpt['team']} vs ⚪ 리그 평균 50점)"
     radar_vals_txt = f"ATK(공격) {rpt['radar_scores'][0]} · DEF(수비) {rpt['radar_scores'][1]} · CTL(주도) {rpt['radar_scores'][2]} · FIN(결정) {rpt['radar_scores'][3]} · MNT(멘탈) {rpt['radar_scores'][4]} · VAL(가치) {rpt['radar_scores'][5]}"
     summary_html = "<br>".join(_build_3line_summary(rpt))
+
+    if cafe_mode:
+        axis_meta = [
+            ("ATK · 공격력", 0), ("DEF · 수비력", 1), ("CTL · 주도권", 2),
+            ("FIN · 결정력", 3), ("MNT · 멘탈/집중", 4), ("VAL · 배당가치", 5),
+        ]
+        track_bg = "#1e293b" if is_dark else "#e2e8f0"
+        cmp_scores = rpt.get("compare_radar_scores")
+        cmp_name = rpt.get("compare_team") or ""
+        gauge_rows = ""
+        for a_lbl, a_idx in axis_meta:
+            sc_v = float(rpt["radar_scores"][a_idx])
+            bar_w = max(5, min(100, int(round(sc_v))))
+            bar_c = p["c_blue"] if sc_v >= 70 else (p["c_green"] if sc_v >= 55 else (p["c_gold"] if sc_v >= 45 else p["c_red"]))
+            cmp_txt = f" <span style='font-size:11px; color:{p['txt_sub']};'>(vs {cmp_name} {cmp_scores[a_idx]})</span>" if cmp_scores else ""
+            gauge_rows += f"""
+            <tr>
+                <td width="24%" style="padding: 5px 8px; font-size: 12.5px; font-weight: 800; color: {p['txt_main']}; text-align: left; white-space: nowrap;">{a_lbl}</td>
+                <td width="56%" style="padding: 5px 6px; vertical-align: middle;">
+                    <div style="width: 100%; height: 11px; background-color: {track_bg}; border-radius: 6px; overflow: hidden;">
+                        <div style="width: {bar_w}%; height: 11px; background-color: {bar_c}; border-radius: 6px;"></div>
+                    </div>
+                </td>
+                <td width="20%" style="padding: 5px 8px; font-size: 12.5px; font-weight: 800; color: {bar_c}; text-align: right; white-space: nowrap;">{sc_v:.1f}점{cmp_txt}</td>
+            </tr>
+            """
+
+        xgd_vals = rpt.get("recent10_xgd", [0.0])
+        res_list = rpt.get("recent10_res", ["무"])
+        avg_r10_xgd = round(float(np.mean(xgd_vals)), 2) if xgd_vals else 0.0
+        trend_txt = "🔥 상승세 (경기력 우위)" if avg_r10_xgd >= 0.35 else ("📉 하락세 (경기력 열세)" if avg_r10_xgd <= -0.35 else "⚖️ 보합세 (균형 흐름)")
+        trend_c = p["c_green"] if avg_r10_xgd >= 0.35 else (p["c_red"] if avg_r10_xgd <= -0.35 else p["c_gold"])
+
+        mom_badges = ""
+        for m_i, (xv, rc) in enumerate(zip(xgd_vals, res_list), 1):
+            b_bg = "#2563eb" if rc == "승" else ("#d97706" if rc == "무" else "#e11d48")
+            xv_c = p["c_green"] if xv >= 0 else p["c_red"]
+            mom_badges += f"""
+            <span style="display: inline-block; background-color: {p['row_bg2']}; border: 1px solid {p['bd']}; border-radius: 6px; padding: 4px 6px; margin: 3px 2px; text-align: center; min-width: 58px;">
+                <span style="display: block; font-size: 10px; color: {p['txt_sub']}; font-weight: 700;">M{m_i}</span>
+                <span style="display: inline-block; background-color: {b_bg}; color: #ffffff; font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 4px; margin: 2px 0;">{rc}</span>
+                <span style="display: block; font-size: 11.5px; font-weight: 800; color: {xv_c};">{xv:+.1f}</span>
+            </span>
+            """
+
+        visual_section_html = f"""
+        <tr>
+            <th colspan="42" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
+                📊 6각형 전력 게이지 &amp; 최근 {len(xgd_vals)}경기 모멘텀 (xGD 흐름){compare_note}
+            </th>
+        </tr>
+        <tr>
+            <td colspan="42" bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 12px 14px; border-bottom: 1px solid {p['bd']};">
+                <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
+                    {gauge_rows}
+                </table>
+            </td>
+        </tr>
+        <tr>
+            <td colspan="42" bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 12px 14px; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
+                <div style="font-size: 12.5px; font-weight: 800; color: {p['txt_main']}; margin-bottom: 6px;">
+                    🌊 최근 {len(xgd_vals)}경기 xGD 모멘텀 배지 &nbsp;|&nbsp; 평균 xGD <span style="color:{trend_c};">{avg_r10_xgd:+.2f}</span> · <span style="color:{trend_c};">{trend_txt}</span>
+                </div>
+                <div style="text-align: center;">{mom_badges}</div>
+            </td>
+        </tr>
+        """
+    else:
+        visual_section_html = f"""
+        <tr>
+            <th colspan="42" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
+                ⬡ 6각형 전력 레이더 &amp; 최근 경기력 모멘텀 (xGD 웨이브){compare_note}
+            </th>
+        </tr>
+        <tr>
+            <td colspan="42" bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 14px 12px 10px 12px; text-align: center;">
+                <img src="{chart_uri}" alt="Scouting Radar and Momentum Wave" style="width: 100%; max-width: 780px; height: auto; border-radius: 8px; border: 1px solid {p['bd']};" />
+            </td>
+        </tr>
+        <tr>
+            <td colspan="42" bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 10px 16px; font-size: 12.5px; color: {p['txt_body']}; line-height: 1.75; border-top: 1px solid {p['bd']}; border-bottom: 1px solid {p['bd_strong']}; text-align: left;">
+                <b style="color: {p['txt_main']};">📌 좌측 6각형 세부 점수:</b> {radar_vals_txt}<br>
+                <b style="color: {p['txt_main']};">🌊 우측 xGD 모멘텀 웨이브 보는 법:</b>
+                최근 10경기의 기대득실차(xG-xGA) 흐름입니다.
+                <b style="color: {p['c_green']};">0선 위(민트)</b>는 경기 압도, <b style="color: {p['c_red']};">0선 아래(레드)</b>는 열세이며, 꼭짓점 색상은 실제 승(파랑)·무(노랑)·패(빨강)입니다.
+            </td>
+        </tr>
+        """
 
     h2h_row_html = ""
     if rpt.get("h2h_summary"):
@@ -1925,24 +2013,7 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
                 {summary_html}
             </td>
         </tr>
-        <tr>
-            <th colspan="42" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
-                ⬡ 6각형 전력 레이더 &amp; 최근 경기력 모멘텀 (xGD 웨이브){compare_note}
-            </th>
-        </tr>
-        <tr>
-            <td colspan="42" bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 14px 12px 10px 12px; text-align: center;">
-                <img src="{chart_uri}" alt="Scouting Radar and Momentum Wave" style="width: 100%; max-width: 780px; height: auto; border-radius: 8px; border: 1px solid {p['bd']};" />
-            </td>
-        </tr>
-        <tr>
-            <td colspan="42" bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 10px 16px; font-size: 12.5px; color: {p['txt_body']}; line-height: 1.75; border-top: 1px solid {p['bd']}; border-bottom: 1px solid {p['bd_strong']}; text-align: left;">
-                <b style="color: {p['txt_main']};">📌 좌측 6각형 세부 점수:</b> {radar_vals_txt}<br>
-                <b style="color: {p['txt_main']};">🌊 우측 xGD 모멘텀 웨이브 보는 법:</b>
-                최근 10경기의 기대득실차(xG-xGA) 흐름입니다.
-                <b style="color: {p['c_green']};">0선 위(민트)</b>는 경기 압도, <b style="color: {p['c_red']};">0선 아래(레드)</b>는 열세이며, 꼭짓점 색상은 실제 승(파랑)·무(노랑)·패(빨강)입니다.
-            </td>
-        </tr>
+        {visual_section_html}
         {h2h_row_html}
         <tr>
             <th colspan="42" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
@@ -2062,7 +2133,7 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark"):
                 <b style="color: {p['txt_main']};">① xG(기대득점) · xGA(기대실점) · xGD(기대득실차):</b> 슈팅 위치와 찬스 난이도로 계산한 "원래 나왔어야 할 골 수치"입니다.<br>
                 <b style="color: {p['txt_main']};">② xPts(기대승점):</b> 경기 내용(xG/xGA) 기준 원래 얻었어야 할 승점입니다. 실제 승점이 훨씬 높으면 <b>거품 주의</b>, xPts가 높으면 <b>불운/반등 가능성</b>을 의미합니다.<br>
                 <b style="color: {p['txt_main']};">③ 배당 수익률(ROI):</b> 매 경기 승리(또는 무승부)에 동일 금액을 걸었을 때의 누적 수익률입니다. (+)면 <b>배당 효자 팀</b>, (-)면 <b>거품 팀</b>입니다.<br>
-                <b style="color: {p['txt_main']};">④ 6각형 레이더 &amp; xGD 웨이브:</b> <b>ATK</b>(공격)·<b>DEF</b>(수비)·<b>CTL</b>(주도)·<b>FIN</b>(결정)·<b>MNT</b>(멘탈)·<b>VAL</b>(가치) 점수이며, 우측 웨이브는 최근 10경기 경기력 파동입니다.
+                <b style="color: {p['txt_main']};">④ 6각형 지표 &amp; xGD 모멘텀:</b> <b>ATK</b>(공격)·<b>DEF</b>(수비)·<b>CTL</b>(주도)·<b>FIN</b>(결정)·<b>MNT</b>(멘탈)·<b>VAL</b>(가치) 점수이며, 최근 10경기 xGD 흐름으로 상승·하락세를 한눈에 확인합니다.
             </td>
         </tr>
         {_disclaimer_tr(42, is_dark=is_dark)}
@@ -4289,6 +4360,13 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                     render_clipboard_component(bs_html, f"t8_batch_scout_sum_{len(b_matches)}_{theme_mode}", height=min(980, 260 + len(b_matches) * 95))
 
                     st.markdown("##### 🔍 경기별 통합 스카우팅 복사 (클릭 시 [양 팀 요약 + 홈팀 상세 + 원정팀 상세] 원클릭 복사)")
+                    batch_fmt = st.radio(
+                        "복사 포맷 선택 (라운드스캔 일괄)",
+                        ["🌐 구글 블로그 · 원본 (로고 + 6각형 차트)", "☕ 네이버 카페 전용 (로고 제외 · 가로 게이지바 + 모멘텀 배지)"],
+                        horizontal=True,
+                        key="t8_batch_scout_fmt"
+                    )
+                    is_cafe_b = batch_fmt.startswith("☕")
                     for idx_m, mp in enumerate(b_matches):
                         h_g = f"{mp['h_rpt']['grade']}({mp['h_rpt']['radar_avg']})" if mp["h_rpt"] else "-"
                         a_g = f"{mp['a_rpt']['grade']}({mp['a_rpt']['radar_avg']})" if mp["a_rpt"] else "-"
@@ -4299,11 +4377,11 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                             )
                             merged_parts = [_strip_disclaimer_tr_t8(pair_sum_html)]
                             if mp["h_rpt"]:
-                                merged_parts.append("<br>" + _strip_disclaimer_tr_t8(generate_naver_scouting_infographic(mp["h_rpt"], theme_mode=theme_mode)))
+                                merged_parts.append("<br>" + _strip_disclaimer_tr_t8(generate_naver_scouting_infographic(mp["h_rpt"], theme_mode=theme_mode, cafe_mode=is_cafe_b)))
                             if mp["a_rpt"]:
-                                merged_parts.append("<br>" + _strip_disclaimer_tr_t8(generate_naver_scouting_infographic(mp["a_rpt"], theme_mode=theme_mode)))
+                                merged_parts.append("<br>" + _strip_disclaimer_tr_t8(generate_naver_scouting_infographic(mp["a_rpt"], theme_mode=theme_mode, cafe_mode=is_cafe_b)))
                             merged_parts.append(_standalone_disclaimer_html_t8(theme_mode=theme_mode))
-                            render_clipboard_component("\n".join(merged_parts), f"t8_match_scout_merged_{idx_m}_{theme_mode}", height=1400)
+                            render_clipboard_component("\n".join(merged_parts), f"t8_match_scout_merged_{idx_m}_{theme_mode}_{'cafe' if is_cafe_b else 'orig'}", height=1400)
 
         # ---- [신규] 라운드스캔 연동 경기별 홈승·원정승 배당대 맞춤 전적 (원클릭 최소화 복사) ----
         with st.expander("🎯 [라운드스캔 연동] 경기별 홈승·원정승 배당대 맞춤 전적 원클릭 복사 (허용오차 ±0.05 기본)", expanded=False):
@@ -4438,10 +4516,17 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                 label=f"📥 [{rpt['team']}] 6각형 레이더 & 모멘텀 웨이브 PNG 별도 저장",
                 data=chart_png, file_name=f"{rpt['team']}_scouting_chart.png", mime="image/png", use_container_width=True
             )
-            with st.expander("📊 / 📋 [네이버 블로그/카페 전용] 팀 종합 스카우팅 리포트 인포그래픽 복사 (추천 ⭐)", expanded=True):
-                ig_html = generate_naver_scouting_infographic(rpt, theme_mode=theme_mode)
+            with st.expander("📊 / 📋 [구글 블로그 · 네이버 카페] 팀 종합 스카우팅 리포트 복사 (추천 ⭐)", expanded=True):
+                scout_fmt = st.radio(
+                    "복사 포맷 선택",
+                    ["🌐 구글 블로그 · 원본 (로고 + 6각형 차트)", "☕ 네이버 카페 전용 (로고 제외 · 가로 게이지바 + 모멘텀 배지)"],
+                    horizontal=True,
+                    key="t8_single_scout_fmt"
+                )
+                is_cafe_s = scout_fmt.startswith("☕")
+                ig_html = generate_naver_scouting_infographic(rpt, theme_mode=theme_mode, cafe_mode=is_cafe_s)
                 clean_ig_html = _strip_disclaimer_tr_t8(ig_html) + "\n" + _standalone_disclaimer_html_t8(theme_mode=theme_mode)
-                render_clipboard_component(clean_ig_html, f"t8_clip_scouting_v16_{theme_mode}", height=2000)
+                render_clipboard_component(clean_ig_html, f"t8_clip_scouting_v16_{theme_mode}_{'cafe' if is_cafe_s else 'orig'}", height=2000)
 
         # ---- 단일 팀 맞춤 배당대 전적 분석 (사용자 자유 기준점 · 기본 오차 ±0.05) ----
         st.markdown("---")
