@@ -1589,8 +1589,8 @@ def _build_3line_summary(rpt):
     return lines
 
 
-def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
-    """네이버 블로그/카페용 1:1 매치 프리뷰 (5열 대칭 고정 그리드 + 엇박자·안전도·리그편차 통합)"""
+def generate_naver_matchup_preview_infographic(prev, theme_mode="dark", cafe_mode=False):
+    """네이버 블로그/카페용 1:1 매치 프리뷰 (5열 대칭 고정 그리드 + 카페 전용 텍스트 게이지바 지원)"""
     is_dark = (theme_mode == "dark")
     p = {
         "wrap_bg": "#0b1120" if is_dark else "#ffffff",
@@ -1609,9 +1609,10 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
         "c_green": "#34d399" if is_dark else "#047857",
         "c_gold": "#fbbf24" if is_dark else "#d97706",
     }
+    empty_c = "#334155" if is_dark else "#cbd5e1"
 
     def _logo_tag(src, alt_name):
-        if not src:
+        if cafe_mode or not src:
             return ""
         return f"<img src='{src}' alt='{alt_name}' width='56' height='56' style='width: 56px; height: 56px; object-fit: contain; border: 0;' />"
 
@@ -1623,14 +1624,27 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
         a_fg = p["c_away"] if a_win else p["txt_body"]
         tot = abs(h_val) + abs(a_val)
         h_w = max(8, min(92, int(round((abs(h_val) / tot) * 100)))) if tot > 0 else 50
+        if cafe_mode:
+            h_blk = max(1, min(13, int(round((h_w / 100.0) * 14))))
+            a_blk = 14 - h_blk
+            bar_block = (
+                f"<div style='font-size: 12px; letter-spacing: 1px; line-height: 1.2;'>"
+                f"<span style='color: {p['c_home']};'>{'█' * h_blk}</span>"
+                f"<span style='color: {p['c_away']};'>{'█' * a_blk}</span>"
+                f"</div>"
+            )
+        else:
+            bar_block = (
+                f"<div style='width: 100%; height: 8px; background-color: {p['c_away']}; border-radius: 4px; overflow: hidden;'>"
+                f"<div style='width: {h_w}%; height: 8px; background-color: {p['c_home']};'></div>"
+                f"</div>"
+            )
         return f"""
         <tr>
             <td colspan="1" width="26%" bgcolor="{bg}" style="background-color: {bg}; padding: 10px 10px; width: 26%; font-size: 13.5px; font-weight: 800; color: {h_fg}; text-align: right; white-space: nowrap; border-bottom: 1px solid {p['bd']};">{h_txt}</td>
             <td colspan="3" width="48%" bgcolor="{bg}" style="background-color: {bg}; padding: 10px 8px; width: 48%; text-align: center; border-bottom: 1px solid {p['bd']};">
                 <div style="font-size: 12px; font-weight: 700; color: {p['txt_sub']}; margin-bottom: 5px;">{label}</div>
-                <div style="width: 100%; height: 8px; background-color: {p['c_away']}; border-radius: 4px; overflow: hidden;">
-                    <div style="width: {h_w}%; height: 8px; background-color: {p['c_home']};"></div>
-                </div>
+                {bar_block}
             </td>
             <td colspan="1" width="26%" bgcolor="{bg}" style="background-color: {bg}; padding: 10px 10px; width: 26%; font-size: 13.5px; font-weight: 800; color: {a_fg}; text-align: left; white-space: nowrap; border-bottom: 1px solid {p['bd']};">{a_txt}</td>
         </tr>
@@ -1657,6 +1671,66 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
         )
     else:
         odds_html = "<div style='font-size: 11px; color: #94a3b8; margin-top: 6px; white-space: nowrap;'>배당 미입력</div>"
+
+    if cafe_mode:
+        # [네이버 카페 전용] 6각형 전력 비교 게이지 + 포아송 승부 확률 게이지 (순수 HTML 테이블)
+        axis_meta = [
+            ("ATK · 공격력", 0), ("DEF · 수비력", 1), ("CTL · 주도권", 2),
+            ("FIN · 결정력", 3), ("MNT · 멘탈/집중", 4), ("VAL · 배당가치", 5),
+        ]
+        radar_trs = ""
+        for r_i, (a_lbl, a_idx) in enumerate(axis_meta):
+            hv = float(prev["h_radar"][a_idx])
+            av = float(prev["a_radar"][a_idx])
+            radar_trs += _tape_row(a_lbl, hv, av, f"{hv:.1f}점", f"{av:.1f}점", False, r_i)
+
+        prob_items = [
+            (f"🏠 {prev['home']} 승", poiss["hw_pct"], p["c_home"]),
+            ("⚖️ 무승부", poiss["dr_pct"], p["c_gold"]),
+            (f"🚗 {prev['away']} 승", poiss["aw_pct"], p["c_away"]),
+            (f"⚡ {prev['ou_line']} 오버", poiss["ov_pct"], p["c_green"]),
+        ]
+        prob_trs = ""
+        for p_i, (p_lbl, p_val, p_col) in enumerate(prob_items):
+            bg_p = p["row_bg1"] if p_i % 2 == 0 else p["row_bg2"]
+            filled = max(1, min(16, int(round((p_val / 100.0) * 16))))
+            empty = 16 - filled
+            bar_p = f"<span style='color:{p_col}; letter-spacing:1px;'>{'█' * filled}</span><span style='color:{empty_c}; letter-spacing:1px;'>{'░' * empty}</span>"
+            prob_trs += f"""
+            <tr>
+                <td colspan="1" width="26%" bgcolor="{bg_p}" style="background-color: {bg_p}; padding: 8px 10px; font-size: 12.5px; font-weight: 800; color: {p['txt_main']}; text-align: right; white-space: nowrap; border-bottom: 1px solid {p['bd']};">{p_lbl}</td>
+                <td colspan="3" width="48%" bgcolor="{bg_p}" style="background-color: {bg_p}; padding: 8px 8px; font-size: 13px; text-align: center; white-space: nowrap; border-bottom: 1px solid {p['bd']};">{bar_p}</td>
+                <td colspan="1" width="26%" bgcolor="{bg_p}" style="background-color: {bg_p}; padding: 8px 10px; font-size: 13px; font-weight: 900; color: {p_col}; text-align: left; white-space: nowrap; border-bottom: 1px solid {p['bd']};">{p_val:.1f}%</td>
+            </tr>
+            """
+
+        chart_section_html = f"""
+        <tr>
+            <th colspan="5" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
+                📊 양 팀 6각형 전력 비교 (🔵 {prev['home']} vs 🔴 {prev['away']})
+            </th>
+        </tr>
+        {radar_trs}
+        <tr>
+            <th colspan="5" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-top: 1px solid {p['bd_strong']}; border-bottom: 1px solid {p['bd_strong']};">
+                🎲 포아송 승부 확률 &amp; {prev['ou_line']} 오버 확률
+            </th>
+        </tr>
+        {prob_trs}
+        """
+    else:
+        chart_section_html = f"""
+        <tr>
+            <th colspan="5" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
+                ⬡ 양 팀 6각형 전력 비교 &amp; 포아송 승부 확률
+            </th>
+        </tr>
+        <tr>
+            <td colspan="5" bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 14px 12px; text-align: center; border-bottom: 1px solid {p['bd_strong']};">
+                <img src="{prev['chart_uri']}" alt="Head to Head Preview Chart" style="width: 100%; max-width: 780px; height: auto; border-radius: 8px; border: 1px solid {p['bd']};" />
+            </td>
+        </tr>
+        """
 
     return f"""
     <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; table-layout: fixed; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']};">
@@ -1702,18 +1776,9 @@ def generate_naver_matchup_preview_infographic(prev, theme_mode="dark"):
                 <b style="color: {p['txt_main']};">⚔️ 역대 맞대결(H2H):</b> {prev['h2h_summary']}
             </td>
         </tr>
+        {chart_section_html}
         <tr>
-            <th colspan="5" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
-                ⬡ 양 팀 6각형 전력 비교 &amp; 포아송 승부 확률
-            </th>
-        </tr>
-        <tr>
-            <td colspan="5" bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 14px 12px; text-align: center; border-bottom: 1px solid {p['bd_strong']};">
-                <img src="{prev['chart_uri']}" alt="Head to Head Preview Chart" style="width: 100%; max-width: 780px; height: auto; border-radius: 8px; border: 1px solid {p['bd']};" />
-            </td>
-        </tr>
-        <tr>
-            <th colspan="5" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
+            <th colspan="5" bgcolor="{p['sec_hdr_bg']}" style="background-color: {p['sec_hdr_bg']}; padding: 10px 16px; font-size: 14px; color: {p['sec_hdr_fg']}; text-align: left; border-top: 1px solid {p['bd_strong']}; border-bottom: 1px solid {p['bd_strong']};">
                 ⚖️ TALE OF THE TAPE — 🔵 {prev['home']}(홈 성적) vs 🔴 {prev['away']}(원정 성적)
             </th>
         </tr>
@@ -4616,6 +4681,13 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
 
                     bm_lookup_b, _ = _build_odds_lookups_cached(spreadsheet_id, tuple(overseas_bookmakers))
                     st.markdown("##### 🔍 경기별 통합 복사 (클릭 시 배당 구간·기준점 조절 후 [프리뷰 + 맞춤 배당대 + 시뮬레이션] 원클릭 복사)")
+                    bp_fmt = st.radio(
+                        "복사 포맷 선택 (1:1 프리뷰 일괄)",
+                        ["🌐 구글 블로그 · 원본 (로고 + 6각형/포아송 차트)", "☕ 네이버 카페 전용 (로고 제외 · 텍스트 게이지바)"],
+                        horizontal=True,
+                        key="t8_batch_prev_fmt"
+                    )
+                    is_cafe_bp = bp_fmt.startswith("☕")
                     for idx_p, it in enumerate(b_prevs):
                         pv_i, sim_i = it["prev"], it["sim"]
                         with st.expander(f"⚔️ [{pv_i['league']}] {pv_i['home']} vs {pv_i['away']} — 예상 {sim_i['top5_scores'][0][0]} · 결장 {sim_i['h_inj']['count']}/{sim_i['a_inj']['count']}명 (통합 복사)", expanded=False):
@@ -4633,7 +4705,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                             )
                             ob_html_b = generate_naver_matchup_odds_band_infographic(h_ob_st, a_ob_st, ob_cfg["scope_label"], theme_mode=theme_mode)
 
-                            p_html = generate_naver_matchup_preview_infographic(pv_i, theme_mode=theme_mode)
+                            p_html = generate_naver_matchup_preview_infographic(pv_i, theme_mode=theme_mode, cafe_mode=is_cafe_bp)
                             s_html = generate_naver_simulation_infographic(pv_i, sim_i, theme_mode=theme_mode)
 
                             merged_blocks = [_strip_disclaimer_tr_t8(p_html)]
@@ -4642,7 +4714,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                             merged_blocks.append("<br>" + _strip_disclaimer_tr_t8(s_html))
                             merged_blocks.append(_standalone_disclaimer_html_t8(theme_mode=theme_mode))
 
-                            render_clipboard_component("\n".join(merged_blocks), f"t8_batch_prev_sim_merged_{idx_p}_{theme_mode}", height=1650 if ob_cfg["include_merge"] else 1450)
+                            render_clipboard_component("\n".join(merged_blocks), f"t8_batch_prev_sim_merged_{idx_p}_{theme_mode}_{'cafe' if is_cafe_bp else 'orig'}", height=1650 if ob_cfg["include_merge"] else 1450)
 
         st.markdown("---")
         if "t8_round_rec_df" in st.session_state:
@@ -4748,15 +4820,22 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                 label=f"📥 [{prev['home']} vs {prev['away']}] 1:1 비교 차트 PNG 별도 저장",
                 data=p_chart_png, file_name=f"{prev['home']}_vs_{prev['away']}_preview.png", mime="image/png", use_container_width=True
             )
-            with st.expander("⚔️ / 📋 [네이버 블로그/카페 전용] 1:1 프리뷰 + 맞춤 배당대 + 시뮬레이션 통합 카드 원클릭 복사 (추천 ⭐)", expanded=True):
-                prev_html = generate_naver_matchup_preview_infographic(prev, theme_mode=theme_mode)
+            with st.expander("⚔️ / 📋 [구글 블로그 · 네이버 카페] 1:1 프리뷰 + 맞춤 배당대 + 시뮬레이션 통합 카드 원클릭 복사 (추천 ⭐)", expanded=True):
+                mp_fmt = st.radio(
+                    "복사 포맷 선택 (1:1 매치 프리뷰)",
+                    ["🌐 구글 블로그 · 원본 (로고 + 6각형/포아송 차트)", "☕ 네이버 카페 전용 (로고 제외 · 텍스트 게이지바)"],
+                    horizontal=True,
+                    key="t8_manual_prev_fmt"
+                )
+                is_cafe_mp = mp_fmt.startswith("☕")
+                prev_html = generate_naver_matchup_preview_infographic(prev, theme_mode=theme_mode, cafe_mode=is_cafe_mp)
                 comb_parts = [_strip_disclaimer_tr_t8(prev_html)]
                 if ob_m_cfg["include_merge"]:
                     comb_parts.append("<br>" + _strip_disclaimer_tr_t8(ob_html_m))
                 if sim:
                     comb_parts.append("<br>" + _strip_disclaimer_tr_t8(generate_naver_simulation_infographic(prev, sim, theme_mode=theme_mode)))
                 comb_parts.append(_standalone_disclaimer_html_t8(theme_mode=theme_mode))
-                render_clipboard_component("\n".join(comb_parts), f"t8_clip_prev_sim_v17_{theme_mode}", height=2450 if ob_m_cfg["include_merge"] else 2200)
+                render_clipboard_component("\n".join(comb_parts), f"t8_clip_prev_sim_v17_{theme_mode}_{'cafe' if is_cafe_mp else 'orig'}", height=2450 if ob_m_cfg["include_merge"] else 2200)
 
     # ==================== 서브 탭 5: 리그별 DNA 대시보드 + 배당 구간별 ROI & 함정 분석 ====================
     elif active_subtab == SUBTAB_OPTIONS[4]:
