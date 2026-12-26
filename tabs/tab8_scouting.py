@@ -1859,28 +1859,28 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark", cafe_mode=False)
     summary_html = "<br>".join(_build_3line_summary(rpt))
 
     if cafe_mode:
+        # [네이버 카페 전용] 42열 기본 테이블 칸 + 텍스트 블록 게이지(█░) & 가로 1줄 모멘텀 배지
         axis_meta = [
             ("ATK · 공격력", 0), ("DEF · 수비력", 1), ("CTL · 주도권", 2),
             ("FIN · 결정력", 3), ("MNT · 멘탈/집중", 4), ("VAL · 배당가치", 5),
         ]
-        track_bg = "#1e293b" if is_dark else "#e2e8f0"
+        empty_c = "#334155" if is_dark else "#cbd5e1"
         cmp_scores = rpt.get("compare_radar_scores")
         cmp_name = rpt.get("compare_team") or ""
-        gauge_rows = ""
-        for a_lbl, a_idx in axis_meta:
+        gauge_trs = ""
+        for g_i, (a_lbl, a_idx) in enumerate(axis_meta):
             sc_v = float(rpt["radar_scores"][a_idx])
-            bar_w = max(5, min(100, int(round(sc_v))))
+            filled = max(1, min(20, int(round(sc_v / 5.0))))
+            empty = 20 - filled
             bar_c = p["c_blue"] if sc_v >= 70 else (p["c_green"] if sc_v >= 55 else (p["c_gold"] if sc_v >= 45 else p["c_red"]))
+            bar_html = f"<span style='color:{bar_c}; letter-spacing:1px;'>{'█' * filled}</span><span style='color:{empty_c}; letter-spacing:1px;'>{'░' * empty}</span>"
             cmp_txt = f" <span style='font-size:11px; color:{p['txt_sub']};'>(vs {cmp_name} {cmp_scores[a_idx]})</span>" if cmp_scores else ""
-            gauge_rows += f"""
+            bg_g = p["row_bg1"] if g_i % 2 == 0 else p["row_bg2"]
+            gauge_trs += f"""
             <tr>
-                <td width="24%" style="padding: 5px 8px; font-size: 12.5px; font-weight: 800; color: {p['txt_main']}; text-align: left; white-space: nowrap;">{a_lbl}</td>
-                <td width="56%" style="padding: 5px 6px; vertical-align: middle;">
-                    <div style="width: 100%; height: 11px; background-color: {track_bg}; border-radius: 6px; overflow: hidden;">
-                        <div style="width: {bar_w}%; height: 11px; background-color: {bar_c}; border-radius: 6px;"></div>
-                    </div>
-                </td>
-                <td width="20%" style="padding: 5px 8px; font-size: 12.5px; font-weight: 800; color: {bar_c}; text-align: right; white-space: nowrap;">{sc_v:.1f}점{cmp_txt}</td>
+                <td colspan="10" bgcolor="{bg_g}" style="background-color: {bg_g}; padding: 7px 10px; font-size: 12.5px; font-weight: 800; color: {p['txt_main']}; text-align: left; border-bottom: 1px solid {p['bd']}; white-space: nowrap;">{a_lbl}</td>
+                <td colspan="20" bgcolor="{bg_g}" style="background-color: {bg_g}; padding: 7px 6px; font-size: 13px; text-align: left; border-bottom: 1px solid {p['bd']}; white-space: nowrap;">{bar_html}</td>
+                <td colspan="12" bgcolor="{bg_g}" style="background-color: {bg_g}; padding: 7px 10px; font-size: 12.5px; font-weight: 800; color: {bar_c}; text-align: right; border-bottom: 1px solid {p['bd']}; white-space: nowrap;">{sc_v:.1f}점{cmp_txt}</td>
             </tr>
             """
 
@@ -1890,16 +1890,20 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark", cafe_mode=False)
         trend_txt = "🔥 상승세 (경기력 우위)" if avg_r10_xgd >= 0.35 else ("📉 하락세 (경기력 열세)" if avg_r10_xgd <= -0.35 else "⚖️ 보합세 (균형 흐름)")
         trend_c = p["c_green"] if avg_r10_xgd >= 0.35 else (p["c_red"] if avg_r10_xgd <= -0.35 else p["c_gold"])
 
-        mom_badges = ""
+        n_m = max(1, len(xgd_vals))
+        base_cs, rem_cs = divmod(42, n_m)
+        mom_tds = ""
         for m_i, (xv, rc) in enumerate(zip(xgd_vals, res_list), 1):
+            cs = base_cs + (1 if m_i <= rem_cs else 0)
             b_bg = "#2563eb" if rc == "승" else ("#d97706" if rc == "무" else "#e11d48")
             xv_c = p["c_green"] if xv >= 0 else p["c_red"]
-            mom_badges += f"""
-            <span style="display: inline-block; background-color: {p['row_bg2']}; border: 1px solid {p['bd']}; border-radius: 6px; padding: 4px 6px; margin: 3px 2px; text-align: center; min-width: 58px;">
-                <span style="display: block; font-size: 10px; color: {p['txt_sub']}; font-weight: 700;">M{m_i}</span>
-                <span style="display: inline-block; background-color: {b_bg}; color: #ffffff; font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 4px; margin: 2px 0;">{rc}</span>
-                <span style="display: block; font-size: 11.5px; font-weight: 800; color: {xv_c};">{xv:+.1f}</span>
-            </span>
+            bd_r = f"border-right: 1px solid {p['bd']};" if m_i < n_m else ""
+            mom_tds += f"""
+            <td colspan="{cs}" bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 8px 2px; text-align: center; border-bottom: 1px solid {p['bd_strong']}; {bd_r}">
+                <div style="font-size: 10.5px; color: {p['txt_sub']}; font-weight: 700;">M{m_i}</div>
+                <div style="margin: 3px 0;"><span style="background-color: {b_bg}; color: #ffffff; font-size: 11px; font-weight: 800; padding: 2px 5px; border-radius: 4px;">{rc}</span></div>
+                <div style="font-size: 11.5px; font-weight: 800; color: {xv_c};">{xv:+.1f}</div>
+            </td>
             """
 
         visual_section_html = f"""
@@ -1908,20 +1912,14 @@ def generate_naver_scouting_infographic(rpt, theme_mode="dark", cafe_mode=False)
                 📊 6각형 전력 게이지 &amp; 최근 {len(xgd_vals)}경기 모멘텀 (xGD 흐름){compare_note}
             </th>
         </tr>
+        {gauge_trs}
         <tr>
-            <td colspan="42" bgcolor="{p['row_bg1']}" style="background-color: {p['row_bg1']}; padding: 12px 14px; border-bottom: 1px solid {p['bd']};">
-                <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse;">
-                    {gauge_rows}
-                </table>
+            <td colspan="42" bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 8px 14px; font-size: 12.5px; font-weight: 800; color: {p['txt_main']}; text-align: left; border-bottom: 1px solid {p['bd']};">
+                🌊 최근 {len(xgd_vals)}경기 xGD 모멘텀 배지 &nbsp;|&nbsp; 평균 xGD <span style="color:{trend_c};">{avg_r10_xgd:+.2f}</span> · <span style="color:{trend_c};">{trend_txt}</span>
             </td>
         </tr>
         <tr>
-            <td colspan="42" bgcolor="{p['row_bg2']}" style="background-color: {p['row_bg2']}; padding: 12px 14px; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
-                <div style="font-size: 12.5px; font-weight: 800; color: {p['txt_main']}; margin-bottom: 6px;">
-                    🌊 최근 {len(xgd_vals)}경기 xGD 모멘텀 배지 &nbsp;|&nbsp; 평균 xGD <span style="color:{trend_c};">{avg_r10_xgd:+.2f}</span> · <span style="color:{trend_c};">{trend_txt}</span>
-                </div>
-                <div style="text-align: center;">{mom_badges}</div>
-            </td>
+            {mom_tds}
         </tr>
         """
     else:
