@@ -18,8 +18,8 @@ BM_SELECT_OPTIONS = [AVG_ALL10_LABEL, AVG_MAIN7_LABEL] + FIXED18_BOOKMAKERS
 # 언오버 기준점 옵션 (1.5 ~ 6.5)
 OU_LINE_OPTIONS = [1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5]
 
-# 배트맨 미적용(경기결과 미입력) 배당 수집 전용 리그 — 추후 배트맨 추가 시 여기서 제거하면 적중률에 자동 포함
-ARCHIVE_ONLY_LEAGUES = {"포르투갈1부", "벨기에1부", "튀르키예1부"}
+# 배트맨 미적용(경기결과 미입력) 배당 수집 전용 리그 기본값 — 앱 화면에서 언제든 제외/복구 가능
+DEFAULT_ARCHIVE_LEAGUES = ["포르투갈1부", "벨기에1부", "튀르키예1부"]
 
 ODD_BUCKETS = [
     (1.30, "1.01 ~ 1.30"),
@@ -612,10 +612,6 @@ def _generate_fixed18_infographic_html(
 
 def render_tab10(spreadsheet_id):
     st.subheader("🎯 18시 고정 배당 적중률 판독기 (해외 10개사 · 정·중·역배 · 언오버 · 마감흐름 검증)")
-    st.caption(
-        "매일 18:00 수집되는 해외 10개사 배당을 `경기내용` 최종 스코어와 연동해 적중률과 수익률(ROI)을 검증합니다. "
-        f"*(배트맨 미적용 수집전용 리그 `{', '.join(sorted(ARCHIVE_ONLY_LEAGUES))}`는 적중률 통계에서 자동 분리됩니다.)*"
-    )
 
     df_fixed = load_sheet_data("18시고정배당", spreadsheet_id)
     df_stats = load_sheet_data("경기내용", spreadsheet_id)
@@ -628,6 +624,55 @@ def render_tab10(spreadsheet_id):
             "경기가 쌓이고 `경기내용` 시트에 결과가 입력되면 이곳에서 10개사 적중률 통계가 자동으로 계산됩니다."
         )
         return
+
+    # 0) 배당 수집 전용 리그 (적중률 제외 / 복구) 실시간 관리 UI
+    sheet_leagues = (
+        df_fixed["리그명"].dropna().astype(str).str.strip().unique().tolist()
+        if "리그명" in df_fixed.columns else []
+    )
+    all_league_options = sorted({lg for lg in sheet_leagues if lg} | set(DEFAULT_ARCHIVE_LEAGUES))
+
+    if "t10_excluded_leagues" not in st.session_state:
+        st.session_state["t10_excluded_leagues"] = [
+            lg for lg in DEFAULT_ARCHIVE_LEAGUES if lg in all_league_options
+        ]
+    else:
+        st.session_state["t10_excluded_leagues"] = [
+            lg for lg in st.session_state["t10_excluded_leagues"] if lg in all_league_options
+        ]
+
+    def _cb_reset_excluded():
+        st.session_state["t10_excluded_leagues"] = [
+            lg for lg in DEFAULT_ARCHIVE_LEAGUES if lg in all_league_options
+        ]
+
+    def _cb_clear_excluded():
+        st.session_state["t10_excluded_leagues"] = []
+
+    def _cb_restore_single_league(target_lg):
+        st.session_state["t10_excluded_leagues"] = [
+            lg for lg in st.session_state.get("t10_excluded_leagues", []) if lg != target_lg
+        ]
+
+    excluded_preview = st.session_state["t10_excluded_leagues"]
+    excluded_label = ", ".join(excluded_preview) if excluded_preview else "없음 (전체 리그 포함)"
+    st.caption(
+        "매일 18:00 수집되는 해외 10개사 배당을 `경기내용` 최종 스코어와 연동해 적중률과 수익률(ROI)을 검증합니다. "
+        f"*(현재 수집전용 제외 리그: `{excluded_label}`)*"
+    )
+
+    with st.expander(f"⚙️ 배당 수집 전용 리그 설정 — 적중률 제외 / 복구 ({len(excluded_preview)}개 리그 제외 중)", expanded=False):
+        st.caption("배트맨에 새 리그가 추가되면 아래 목록에서 해당 리그의 `×`를 누르거나 복구 버튼을 눌러 즉시 적중률 통계에 포함할 수 있습니다.")
+        st.multiselect(
+            "📦 적중률 통계에서 제외할 리그 (배당만 수집)",
+            options=all_league_options,
+            key="t10_excluded_leagues",
+        )
+        ec1, ec2 = st.columns(2)
+        ec1.button("🔄 기본값 복원 (포르투갈·벨기에·튀르키예 제외)", on_click=_cb_reset_excluded, use_container_width=True, key="btn_t10_reset_ex")
+        ec2.button("✅ 전체 리그 적중률에 포함 (제외 모두 해제)", on_click=_cb_clear_excluded, use_container_width=True, key="btn_t10_clear_ex")
+
+    excluded_set = set(st.session_state.get("t10_excluded_leagues", []))
 
     exact_map, fallback_map = _build_team_map(df_map)
     idx_by_pair, kr_teams_by_league, all_kr_teams = _build_results_index(df_stats)
@@ -668,8 +713,8 @@ def render_tab10(spreadsheet_id):
             _safe_float(row.get("피나클마감_원", "")),
         )
 
-        # 배트맨 미적용 수집전용 리그면 별도 보관 (미매핑·적중률 통계에서 제외)
-        if lg in ARCHIVE_ONLY_LEAGUES:
+        # 배당 수집 전용 제외 리그면 별도 보관 (미매핑·적중률 통계에서 제외)
+        if lg in excluded_set:
             archive_records.append({
                 "league": lg, "date_str": dt_str, "kickoff": ko_str,
                 "en_h": en_h, "en_a": en_a, "bm_odds": bm_odds, "pin_close": pin_close,
@@ -711,7 +756,7 @@ def render_tab10(spreadsheet_id):
     k1.metric("배트맨 대상 누적", f"{total_cnt}경기")
     k2.metric("결과 매칭 완료", f"{matched_cnt}경기")
     k3.metric("미매핑 영문팀", f"{unmapped_cnt}팀")
-    k4.metric("수집전용(3개리그)", f"{len(archive_records)}경기")
+    k4.metric(f"수집전용({len(excluded_set)}개리그)", f"{len(archive_records)}경기")
 
     avg_fav_hits, avg_fav_tot = 0, 0
     for r in matched_recs:
@@ -724,7 +769,7 @@ def render_tab10(spreadsheet_id):
     k5.metric("10개사 평균 정배 적중률", avg_fav_rate, f"{avg_fav_hits}/{avg_fav_tot}" if avg_fav_tot else None)
 
     # 2) 미매핑 영문팀 원클릭 정리 (배트맨 대상 리그만 표시)
-    with st.expander(f"🔗 미매핑 영문팀 원클릭 한글 연결 ({unmapped_cnt}팀 대기 · 수집전용 3개 리그 제외)", expanded=(unmapped_cnt > 0)):
+    with st.expander(f"🔗 미매핑 영문팀 원클릭 한글 연결 ({unmapped_cnt}팀 대기 · 수집전용 제외)", expanded=(unmapped_cnt > 0)):
         if unmapped_cnt == 0:
             st.success("✅ 현재 배트맨 대상 리그의 모든 팀 한글 매핑이 완료되었습니다.")
         else:
@@ -1147,20 +1192,35 @@ def render_tab10(spreadsheet_id):
     else:
         st.caption("표시할 경기가 없습니다.")
 
-    # 5) 배당 수집 전용 리그 (배트맨 미적용 3개 리그) 별도 보관함
-    if archive_records:
+    # 5) 배당 수집 전용 리그 (제외된 리그) 별도 보관함 + 1클릭 복구 버튼
+    if excluded_set or archive_records:
         st.markdown("---")
-        with st.expander(f"📦 배당 수집 전용 리그 ({', '.join(sorted(ARCHIVE_ONLY_LEAGUES))} · 총 {len(archive_records)}경기 누적 / 적중률 통계 제외)", expanded=False):
-            st.caption("추후 배트맨 대상 리그 편입 대비용으로 배당만 계속 누적 중인 경기들입니다. 적중률 및 미매핑 통계에는 영향을 주지 않습니다.")
-            arc_rows = []
-            for ar in reversed(archive_records):
-                oh, od, oa = _get_selected_odds(ar, sel_bm_opt)
-                ch, cd, ca = ar["pin_close"]
-                arc_rows.append({
-                    "리그": ar["league"], "시작(KST)": ar["kickoff"],
-                    "홈팀(영문)": ar["en_h"], "원정팀(영문)": ar["en_a"],
-                    f"18시 {sel_bm_opt}": f"{oh:.2f} / {od:.2f} / {oa:.2f}" if None not in (oh, od, oa) else "-",
-                    "피나클 마감": f"{ch:.2f} / {cd:.2f} / {ca:.2f}" if None not in (ch, cd, ca) else "-",
-                })
-            st.dataframe(pd.DataFrame(arc_rows), use_container_width=True, hide_index=True)
+        arc_title_lgs = ", ".join(sorted(excluded_set)) if excluded_set else "없음"
+        with st.expander(f"📦 배당 수집 전용 리그 ({arc_title_lgs} · 총 {len(archive_records)}경기 누적 / 적중률 통계 제외)", expanded=False):
+            st.caption("추후 배트맨 대상 리그 편입 대비용으로 배당만 계속 누적 중인 경기들입니다. 아래 버튼으로 해당 리그를 즉시 적중률 통계에 복구할 수 있습니다.")
+            if excluded_set:
+                sorted_ex = sorted(excluded_set)
+                r_cols = st.columns(len(sorted_ex))
+                for idx_r, ex_lg in enumerate(sorted_ex):
+                    r_cols[idx_r].button(
+                        f"♻️ [{ex_lg}] 적중률에 복구",
+                        on_click=_cb_restore_single_league,
+                        args=(ex_lg,),
+                        use_container_width=True,
+                        key=f"btn_t10_restore_{ex_lg}",
+                    )
+            if archive_records:
+                arc_rows = []
+                for ar in reversed(archive_records):
+                    oh, od, oa = _get_selected_odds(ar, sel_bm_opt)
+                    ch, cd, ca = ar["pin_close"]
+                    arc_rows.append({
+                        "리그": ar["league"], "시작(KST)": ar["kickoff"],
+                        "홈팀(영문)": ar["en_h"], "원정팀(영문)": ar["en_a"],
+                        f"18시 {sel_bm_opt}": f"{oh:.2f} / {od:.2f} / {oa:.2f}" if None not in (oh, od, oa) else "-",
+                        "피나클 마감": f"{ch:.2f} / {cd:.2f} / {ca:.2f}" if None not in (ch, cd, ca) else "-",
+                    })
+                st.dataframe(pd.DataFrame(arc_rows), use_container_width=True, hide_index=True)
+            else:
+                st.caption("현재 제외된 리그에 누적된 경기가 없습니다.")
 # ==================== PART 2 끝 ====================
