@@ -1,3 +1,4 @@
+# ==================== PART 1 시작 ====================
 import streamlit as st
 import pandas as pd
 from datetime import datetime
@@ -9,6 +10,13 @@ AUTO_7_BOOKMAKERS = [
 ]
 AI_3_BOOKMAKERS = ["10x10", "stake", "bet365"]
 FIXED18_BOOKMAKERS = AUTO_7_BOOKMAKERS + AI_3_BOOKMAKERS
+
+AVG_ALL10_LABEL = "🌐 전체 10개사 평균"
+AVG_MAIN7_LABEL = "📊 주요 7개사 평균"
+BM_SELECT_OPTIONS = [AVG_ALL10_LABEL, AVG_MAIN7_LABEL] + FIXED18_BOOKMAKERS
+
+# 언오버 기준점 옵션 (1.5 ~ 6.5)
+OU_LINE_OPTIONS = [1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5]
 
 # 배트맨 미적용(경기결과 미입력) 배당 수집 전용 리그 — 추후 배트맨 추가 시 여기서 제거하면 적중률에 자동 포함
 ARCHIVE_ONLY_LEAGUES = {"포르투갈1부", "벨기에1부", "튀르키예1부"}
@@ -26,6 +34,7 @@ ODD_BUCKETS = [
 
 
 def _safe_float(val):
+    """문자열/숫자에서 1.0 초과 유효 배당값 추출"""
     try:
         s = str(val).strip().replace(",", "")
         if not s:
@@ -37,6 +46,7 @@ def _safe_float(val):
 
 
 def _safe_goal(val):
+    """득점 셀을 정수로 변환"""
     try:
         s = str(val).strip()
         if s == "":
@@ -47,6 +57,7 @@ def _safe_goal(val):
 
 
 def _parse_date(val):
+    """다양한 날짜 포맷을 date 객체로 정규화"""
     s = str(val).strip()
     if not s:
         return None
@@ -59,6 +70,7 @@ def _parse_date(val):
 
 
 def _get_bucket_label(odd):
+    """배당값에 해당하는 구간 라벨 반환"""
     for upper, label in ODD_BUCKETS:
         if odd <= upper:
             return label
@@ -66,6 +78,7 @@ def _get_bucket_label(odd):
 
 
 def _build_team_map(df_map):
+    """팀명매핑 시트에서 영문->한글 룩업 딕셔너리 생성"""
     exact_map, fallback_map = {}, {}
     if df_map is None or df_map.empty:
         return exact_map, fallback_map
@@ -118,6 +131,7 @@ def _build_results_index(df_stats):
             "date": dt,
             "home_score": hs,
             "away_score": as_,
+            "total_goals": hs + as_,
             "score_str": f"{hs}:{as_}",
             "result": res_code,
         })
@@ -206,29 +220,53 @@ def _save_team_mappings_and_sync(spreadsheet_id, new_mappings):
 
 
 def _calc_fav_info(oh, od, oa):
-    """승/무/패 배당에서 정배(최저배당), 중배, 역배와 마진제거 기대승률 반환"""
+    """승/무/패 배당에서 정배(최저), 중배(중간), 역배(최고)와 각각의 마진제거 기대승률 반환"""
     if None in (oh, od, oa):
         return None
     triples = [("홈승", oh), ("무승부", od), ("원정승", oa)]
     sorted_t = sorted(triples, key=lambda x: x[1])
     inv_sum = (1.0 / oh) + (1.0 / od) + (1.0 / oa)
+    if inv_sum <= 0:
+        return None
+
     fav_side, fav_odd = sorted_t[0]
     mid_side, mid_odd = sorted_t[1]
     dog_side, dog_odd = sorted_t[2]
-    fav_fair_prob = ((1.0 / fav_odd) / inv_sum) * 100.0
     return {
-        "fav_side": fav_side, "fav_odd": fav_odd, "fav_fair_prob": fav_fair_prob,
-        "mid_side": mid_side, "mid_odd": mid_odd,
-        "dog_side": dog_side, "dog_odd": dog_odd,
+        "fav_side": fav_side, "fav_odd": fav_odd, "fav_fair_prob": ((1.0 / fav_odd) / inv_sum) * 100.0,
+        "mid_side": mid_side, "mid_odd": mid_odd, "mid_fair_prob": ((1.0 / mid_odd) / inv_sum) * 100.0,
+        "dog_side": dog_side, "dog_odd": dog_odd, "dog_fair_prob": ((1.0 / dog_odd) / inv_sum) * 100.0,
         "inv_sum": inv_sum,
     }
 
 
+def _get_selected_odds(rec, sel_bm_opt):
+    """선택된 기준(전체 10개사 평균 / 주요 7개사 평균 / 단일 업체)에 따른 (홈, 무, 원) 배당 반환"""
+    if sel_bm_opt == AVG_ALL10_LABEL:
+        target_bms = FIXED18_BOOKMAKERS
+    elif sel_bm_opt == AVG_MAIN7_LABEL:
+        target_bms = AUTO_7_BOOKMAKERS
+    else:
+        return rec["bm_odds"].get(sel_bm_opt, (None, None, None))
+
+    hs, ds, as_ = [], [], []
+    for bm in target_bms:
+        oh, od, oa = rec["bm_odds"].get(bm, (None, None, None))
+        if None not in (oh, od, oa):
+            hs.append(oh)
+            ds.append(od)
+            as_.append(oa)
+    if not hs:
+        return (None, None, None)
+    return (round(sum(hs) / len(hs), 3), round(sum(ds) / len(ds), 3), round(sum(as_) / len(as_), 3))
+
+
 def _generate_fixed18_infographic_html(
-    sel_league, sel_bm, matched_cnt, bm_raw_list, bucket_raw_list,
-    lg_raw_list, flow_fav_raw_list, theme_mode="dark"
+    sel_league, sel_bm_opt, sel_ou, matched_cnt,
+    fmd_raw, hda_raw, bm_raw_list, avg10_bm_row,
+    bucket_raw_list, lg_raw_list, flow_fav_raw_list, theme_mode="dark"
 ):
-    """네이버 카페 · 구글 블로그 공용 18시 고정 배당 적중률 종합 보고서 인포그래픽 (순수 HTML 단일 테이블 + 텍스트 게이지)"""
+    """네이버 카페 · 구글 블로그 100% 공용 18시 고정 배당 적중률 종합 보고서 (순수 HTML 단일 테이블 + 텍스트 게이지)"""
     is_dark = (theme_mode == "dark")
     p = {
         "wrap_bg": "#0b1120" if is_dark else "#ffffff",
@@ -240,6 +278,7 @@ def _generate_fixed18_infographic_html(
         "th_fg": "#cbd5e1" if is_dark else "#1e293b",
         "row1": "#111827" if is_dark else "#ffffff",
         "row2": "#172033" if is_dark else "#f8fafc",
+        "avg_bg": "#1e293b" if is_dark else "#fef3c7",
         "bd": "#334155" if is_dark else "#e2e8f0",
         "bd_strong": "#475569" if is_dark else "#cbd5e1",
         "txt": "#f8fafc" if is_dark else "#0f172a",
@@ -255,59 +294,135 @@ def _generate_fixed18_infographic_html(
     def _bar(pct, col, width_blocks=10):
         filled = max(1, min(width_blocks, int(round((pct / 100.0) * width_blocks))))
         empty = width_blocks - filled
-        return f"<span style='color:{col}; letter-spacing:1px;'>{'█' * filled}</span><span style='color:{p['empty']}; letter-spacing:1px;'>{'░' * empty}</span>"
+        return (
+            f"<span style='color:{col}; letter-spacing:1px;'>{'█' * filled}</span>"
+            f"<span style='color:{p['empty']}; letter-spacing:1px;'>{'░' * empty}</span>"
+        )
 
-    # 핵심 KPI & 3줄 자동 총평 생성
-    sel_bm_info = next((x for x in bm_raw_list if x["bm"] == sel_bm), None)
-    sel_fav_str = f"{sel_bm_info['act_pct']:.1f}%" if sel_bm_info else "-"
-    sel_roi_val = sel_bm_info["roi"] if sel_bm_info else 0.0
-    sel_roi_fg = p["green"] if sel_roi_val >= 0 else p["red"]
+    fav_r = fmd_raw.get("fav")
+    mid_r = fmd_raw.get("mid")
+    dog_r = fmd_raw.get("dog")
+    clean_bm_label = sel_bm_opt.replace("🌐 ", "").replace("📊 ", "")
 
-    best_bm = max(bm_raw_list, key=lambda x: (x["act_pct"], x["roi"])) if bm_raw_list else None
-    best_roi_bucket = max([b for b in bucket_raw_list if b["n"] >= 3], key=lambda x: x["roi"], default=None)
-    drop_flow = next((f for f in flow_fav_raw_list if "하락" in f["label"]), None)
+    if fav_r and mid_r and dog_r:
+        fmd_ratio_html = (
+            f"<span style='color:{p['blue']};'>{fav_r['pct']:.1f}%</span>"
+            f"<span style='color:{p['sub']};'> / </span>"
+            f"<span style='color:{p['gold']};'>{mid_r['pct']:.1f}%</span>"
+            f"<span style='color:{p['sub']};'> / </span>"
+            f"<span style='color:{p['red']};'>{dog_r['pct']:.1f}%</span>"
+        )
+        fav_roi_fg = p["green"] if fav_r["roi"] >= 0 else p["red"]
+        dog_roi_fg = p["green"] if dog_r["roi"] >= 0 else p["red"]
+        fmd_roi_html = (
+            f"<span style='color:{fav_roi_fg};'>{fav_r['roi']:+.1f}%</span>"
+            f"<span style='color:{p['sub']};'> / </span>"
+            f"<span style='color:{dog_roi_fg};'>{dog_r['roi']:+.1f}%</span>"
+        )
+        best_side = max(
+            [("정배", fav_r["roi"]), ("중배", mid_r["roi"]), ("역배", dog_r["roi"])],
+            key=lambda x: x[1]
+        )
+        line1 = (
+            f"① <b style='color:{p['txt']};'>정·중·역배 출현 분포 ({clean_bm_label}):</b> "
+            f"정배 <b style='color:{p['blue']};'>{fav_r['pct']:.1f}%</b> · "
+            f"중배 <b style='color:{p['gold']};'>{mid_r['pct']:.1f}%</b> · "
+            f"역배 <b style='color:{p['red']};'>{dog_r['pct']:.1f}%</b>이며, "
+            f"최고 수익 구간은 <b style='color:{p['green']};'>{best_side[0]} (ROI {best_side[1]:+.1f}%)</b>입니다."
+        )
+    else:
+        fmd_ratio_html = "-"
+        fmd_roi_html = "-"
+        line1 = f"① <b style='color:{p['txt']};'>정·중·역배 분포 ({clean_bm_label}):</b> 표본 누적 중입니다."
 
-    summary_lines = []
+    best_bm = max(bm_raw_list, key=lambda x: (x["fav_pct"], x["roi"])) if bm_raw_list else None
     if best_bm:
-        summary_lines.append(
-            f"① <b>업체별 정배 신뢰도 1위:</b> <b style='color:{p['blue']};'>{best_bm['bm']}</b> "
-            f"(정배 적중률 <b>{best_bm['act_pct']:.1f}%</b> · {best_bm['hit']}/{best_bm['n']}경기 · ROI <b>{best_bm['roi']:+.1f}%</b>)"
-        )
-    if best_roi_bucket:
-        summary_lines.append(
-            f"② <b>최고 수익 배당 구간 ({sel_bm}):</b> <b style='color:{p['gold']};'>{best_roi_bucket['label']}</b> "
-            f"구간에서 실제 적중률 <b>{best_roi_bucket['act_pct']:.1f}%</b> (ROI <b style='color:{p['green']};'>{best_roi_bucket['roi']:+.1f}%</b> · {best_roi_bucket['n']}건)"
+        line2 = (
+            f"② <b style='color:{p['txt']};'>업체별 정배 신뢰도 1위:</b> "
+            f"<b style='color:{p['blue']};'>{best_bm['bm']}</b> "
+            f"(정배 적중률 <b>{best_bm['fav_pct']:.1f}%</b> · {best_bm['n']}경기 · ROI <b>{best_bm['roi']:+.1f}%</b>)"
         )
     else:
-        summary_lines.append(f"② <b>배당 구간 분석 ({sel_bm}):</b> 표본 누적 중 (구간별 3건 이상 시 최고 수익 구간 자동 추출)")
-    if drop_flow:
-        summary_lines.append(
-            f"③ <b>마감 자금 유입(배당 하락) 효과:</b> 18시 대비 킥오프 직전 배당이 하락(-3%↓)한 정배의 실제 적중률은 "
-            f"<b style='color:{p['green']};'>{drop_flow['act_pct']:.1f}%</b> (ROI <b>{drop_flow['roi']:+.1f}%</b> · {drop_flow['n']}경기)입니다."
-        )
-    else:
-        summary_lines.append("③ <b>마감 배당 흐름 검증:</b> 킥오프 35분 전 피나클 마감 배당 데이터가 쌓이면 자금 유입 적중률이 자동 산출됩니다.")
-    summary_html = "<br>".join(summary_lines)
+        line2 = f"② <b style='color:{p['txt']};'>업체별 정배 신뢰도:</b> 표본 누적 중입니다."
 
-    # [섹션 1] 해외 10개사 정배 적중률
+    drop_flow = next((f for f in flow_fav_raw_list if "하락" in f["label"]), None)
+    if drop_flow:
+        line3 = (
+            f"③ <b style='color:{p['txt']};'>마감 자금 유입(배당 하락) 효과:</b> "
+            f"18시 대비 킥오프 직전 배당이 하락(-3%↓)한 정배의 실제 적중률은 "
+            f"<b style='color:{p['green']};'>{drop_flow['act_pct']:.1f}%</b> "
+            f"(ROI <b>{drop_flow['roi']:+.1f}%</b> · {drop_flow['n']}경기)입니다."
+        )
+    else:
+        line3 = f"③ <b style='color:{p['txt']};'>마감 배당 흐름 검증:</b> 킥오프 직전 피나클 마감 배당 표본이 쌓이면 자금 유입 적중률이 자동 산출됩니다."
+
+    summary_html = "<br>".join([line1, line2, line3])
+
+    # [섹션 1] 정·중·역배 비율 & 적중률 · ROI
+    fmd_trs = ""
+    if fav_r and mid_r and dog_r:
+        for idx_f, (lbl_f, d_f, col_f) in enumerate([
+            ("🔵 정배 (최저배당)", fav_r, p["blue"]),
+            ("🟡 중배 (중간배당)", mid_r, p["gold"]),
+            ("🔴 역배 (최고배당)", dog_r, p["red"]),
+        ]):
+            bg = p["row1"] if idx_f % 2 == 0 else p["row2"]
+            r_fg = p["green"] if d_f["roi"] >= 0 else p["red"]
+            d_fg = p["blue"] if d_f["diff"] >= 0 else p["red"]
+            fmd_trs += f"""
+            <tr>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 8px; font-size:12.5px; font-weight:800; color:{p['txt']}; text-align:left; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{lbl_f}</td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{d_f['hit']}/{d_f['n']}경기</td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 6px; font-size:12px; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{_bar(d_f['pct'], col_f, 10)} <b style="color:{col_f};">{d_f['pct']:.1f}%</b></td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{d_f['avg_odd']:.2f}배</td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12px; font-weight:800; color:{d_fg}; text-align:center; border-bottom:1px solid {p['bd']};">{d_f['diff']:+.1f}%p</td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12.5px; font-weight:800; color:{r_fg}; text-align:center; border-bottom:1px solid {p['bd']};">{d_f['roi']:+.1f}%</td>
+            </tr>
+            """
+        if hda_raw:
+            fmd_trs += f"""
+            <tr>
+                <td colspan="6" bgcolor="{p['row2']}" style="background-color:{p['row2']}; padding:8px 14px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd_strong']};">
+                    <b style="color:{p['txt']};">📌 홈승/무/원정승 분포:</b>
+                    &nbsp; 🏠 홈승 <b style="color:{p['blue']};">{hda_raw['홈승']['pct']:.1f}%</b> (ROI {hda_raw['홈승']['roi']:+.1f}%)
+                    &nbsp;·&nbsp; ⚖️ 무승부 <b style="color:{p['gold']};">{hda_raw['무승부']['pct']:.1f}%</b> (ROI {hda_raw['무승부']['roi']:+.1f}%)
+                    &nbsp;·&nbsp; 🚗 원정승 <b style="color:{p['red']};">{hda_raw['원정승']['pct']:.1f}%</b> (ROI {hda_raw['원정승']['roi']:+.1f}%)
+                </td>
+            </tr>
+            """
+    else:
+        fmd_trs = f"<tr><td colspan='6' bgcolor='{p['row1']}' style='padding:10px; text-align:center; color:{p['sub']}; font-size:12px;'>표본 없음</td></tr>"
+
+    # [섹션 2] 해외 10개사별 정·중·역배 적중률 비교 (자동/AI 표기 완전 제거)
     bm_trs = ""
     for i, b in enumerate(bm_raw_list, 1):
         bg = p["row1"] if i % 2 == 1 else p["row2"]
         r_fg = p["green"] if b["roi"] >= 0 else p["red"]
-        d_fg = p["blue"] if b["diff"] >= 0 else p["red"]
-        b_col = p["blue"] if b["act_pct"] >= 55 else (p["gold"] if b["act_pct"] >= 45 else p["red"])
+        b_col = p["blue"] if b["fav_pct"] >= 55 else (p["gold"] if b["fav_pct"] >= 45 else p["red"])
         bm_trs += f"""
         <tr>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 6px; font-size:12.5px; font-weight:800; color:{p['txt']}; text-align:left; border-bottom:1px solid {p['bd']};">{b['bm']} <span style="font-size:10.5px; color:{p['sub']};">({b['grp']})</span></td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 8px; font-size:12.5px; font-weight:800; color:{p['txt']}; text-align:left; border-bottom:1px solid {p['bd']};">{b['bm']}</td>
             <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{b['n']}전</td>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 6px; font-size:12px; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{_bar(b['act_pct'], b_col, 10)} <b style="color:{b_col};">{b['act_pct']:.1f}%</b></td>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12px; color:{p['sub']}; text-align:center; border-bottom:1px solid {p['bd']};">{b['exp_pct']:.1f}%</td>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12px; font-weight:800; color:{d_fg}; text-align:center; border-bottom:1px solid {p['bd']};">{b['diff']:+.1f}%p</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 6px; font-size:12px; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{_bar(b['fav_pct'], b_col, 10)} <b style="color:{b_col};">{b['fav_pct']:.1f}%</b></td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12px; font-weight:700; color:{p['gold']}; text-align:center; border-bottom:1px solid {p['bd']};">{b['mid_pct']:.1f}%</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12px; font-weight:700; color:{p['red']}; text-align:center; border-bottom:1px solid {p['bd']};">{b['dog_pct']:.1f}%</td>
             <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12.5px; font-weight:800; color:{r_fg}; text-align:center; border-bottom:1px solid {p['bd']};">{b['roi']:+.1f}%</td>
         </tr>
         """
+    if avg10_bm_row:
+        ar_fg = p["green"] if avg10_bm_row["roi"] >= 0 else p["red"]
+        bm_trs += f"""
+        <tr>
+            <td bgcolor="{p['avg_bg']}" style="background-color:{p['avg_bg']}; padding:9px 8px; font-size:12.5px; font-weight:900; color:{p['gold']}; text-align:left; border-top:2px solid {p['bd_strong']}; border-bottom:1px solid {p['bd_strong']};">{AVG_ALL10_LABEL}</td>
+            <td bgcolor="{p['avg_bg']}" style="background-color:{p['avg_bg']}; padding:9px 4px; font-size:12px; font-weight:800; color:{p['txt']}; text-align:center; border-top:2px solid {p['bd_strong']}; border-bottom:1px solid {p['bd_strong']};">{avg10_bm_row['n']}전</td>
+            <td bgcolor="{p['avg_bg']}" style="background-color:{p['avg_bg']}; padding:9px 6px; font-size:12px; text-align:center; border-top:2px solid {p['bd_strong']}; border-bottom:1px solid {p['bd_strong']}; white-space:nowrap;">{_bar(avg10_bm_row['fav_pct'], p['gold'], 10)} <b style="color:{p['gold']};">{avg10_bm_row['fav_pct']:.1f}%</b></td>
+            <td bgcolor="{p['avg_bg']}" style="background-color:{p['avg_bg']}; padding:9px 4px; font-size:12px; font-weight:800; color:{p['gold']}; text-align:center; border-top:2px solid {p['bd_strong']}; border-bottom:1px solid {p['bd_strong']};">{avg10_bm_row['mid_pct']:.1f}%</td>
+            <td bgcolor="{p['avg_bg']}" style="background-color:{p['avg_bg']}; padding:9px 4px; font-size:12px; font-weight:800; color:{p['red']}; text-align:center; border-top:2px solid {p['bd_strong']}; border-bottom:1px solid {p['bd_strong']};">{avg10_bm_row['dog_pct']:.1f}%</td>
+            <td bgcolor="{p['avg_bg']}" style="background-color:{p['avg_bg']}; padding:9px 4px; font-size:12.5px; font-weight:900; color:{ar_fg}; text-align:center; border-top:2px solid {p['bd_strong']}; border-bottom:1px solid {p['bd_strong']};">{avg10_bm_row['roi']:+.1f}%</td>
+        </tr>
+        """
 
-    # [섹션 2] 배당 구간별 적중률
+    # [섹션 3] 배당 구간별 적중률
     bk_trs = ""
     for i, bk in enumerate(bucket_raw_list, 1):
         bg = p["row1"] if i % 2 == 1 else p["row2"]
@@ -324,23 +439,24 @@ def _generate_fixed18_infographic_html(
         </tr>
         """
 
-    # [섹션 3] 리그별 신뢰도
+    # [섹션 4] 리그별 정·중·역배 & 선택 기준점 언오버율
     lg_trs = ""
     for i, lg in enumerate(lg_raw_list, 1):
         bg = p["row1"] if i % 2 == 1 else p["row2"]
         r_fg = p["green"] if lg["roi"] >= 0 else p["red"]
+        ov_fg = p["red"] if lg["ov_pct"] >= 55 else (p["blue"] if lg["ov_pct"] <= 45 else p["txt"])
         lg_trs += f"""
         <tr>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 8px; font-size:12.5px; font-weight:800; color:{p['txt']}; text-align:left; border-bottom:1px solid {p['bd']};">{lg['league']}</td>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{lg['n']}전</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 8px; font-size:12.5px; font-weight:800; color:{p['txt']}; text-align:left; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{lg['league']} <span style="font-size:11px; font-weight:600; color:{p['sub']};">({lg['n']}전)</span></td>
             <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 6px; font-size:12.5px; font-weight:800; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd']};">{lg['fav_pct']:.1f}% ({lg['fav_hit']}승)</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12px; font-weight:700; color:{p['gold']}; text-align:center; border-bottom:1px solid {p['bd']};">{lg['mid_pct']:.1f}%</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12px; font-weight:700; color:{p['red']}; text-align:center; border-bottom:1px solid {p['bd']};">{lg['dog_pct']:.1f}%</td>
             <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12.5px; font-weight:800; color:{r_fg}; text-align:center; border-bottom:1px solid {p['bd']};">{lg['roi']:+.1f}%</td>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12px; color:{p['gold']}; text-align:center; border-bottom:1px solid {p['bd']};">{lg['draw_pct']:.1f}%</td>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12px; color:{p['red']}; text-align:center; border-bottom:1px solid {p['bd']};">{lg['dog_pct']:.1f}%</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12.5px; font-weight:800; color:{ov_fg}; text-align:center; border-bottom:1px solid {p['bd']};">{lg['ov_pct']:.1f}%</td>
         </tr>
         """
 
-    # [섹션 4] 마감 배당 흐름 검증
+    # [섹션 5] 마감 배당 흐름 검증
     fl_trs = ""
     if flow_fav_raw_list:
         for i, fl in enumerate(flow_fav_raw_list, 1):
@@ -376,8 +492,8 @@ def _generate_fixed18_infographic_html(
         <tr>
             <td colspan="6" bgcolor="#0f172a" style="background-color: #0f172a; padding: 18px 20px; text-align: left;">
                 <div style="font-size: 12px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">🎯 18:00 FIXED ODDS ACCURACY REPORT ({sel_league} · {now_str} 기준)</div>
-                <div style="font-size: 22px; font-weight: 800; color: #ffffff;">해외 10개사 18시 고정 배당 적중률 &amp; 마감 흐름 검증 리포트</div>
-                <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">배트맨 대상 리그 {matched_cnt}경기 누적 검증 · 상세 기준 업체: <b>{sel_bm}</b> (미적용 수집전용 리그 제외)</div>
+                <div style="font-size: 22px; font-weight: 800; color: #ffffff;">해외 10개사 18시 고정 배당 적중률 &amp; 정·중·역배 검증 리포트</div>
+                <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">배트맨 대상 리그 {matched_cnt}경기 누적 검증 · 상세 기준: <b>{clean_bm_label}</b> · 언오버 기준: <b>{sel_ou}</b></div>
             </td>
         </tr>
         <tr>
@@ -387,13 +503,13 @@ def _generate_fixed18_infographic_html(
                 <div style="font-size: 11px; color: {p['sub']};">대상: {sel_league}</div>
             </td>
             <td colspan="2" bgcolor="{p['kpi_bg']}" style="background-color: {p['kpi_bg']}; padding: 13px 8px; text-align: center; border-right: 1px solid {p['bd_strong']}; border-bottom: 1px solid {p['bd_strong']};">
-                <div style="font-size: 11.5px; color: {p['sub']}; font-weight: 700;">🎯 {sel_bm} 정배 적중률</div>
-                <div style="font-size: 18px; font-weight: 900; color: {p['blue']}; margin-top: 3px;">{sel_fav_str}</div>
-                <div style="font-size: 11px; color: {p['sub']};">18시 최저배당 기준</div>
+                <div style="font-size: 11.5px; color: {p['sub']}; font-weight: 700;">⚖️ 정배 / 중배 / 역배 비율</div>
+                <div style="font-size: 16px; font-weight: 900; margin-top: 4px; white-space: nowrap;">{fmd_ratio_html}</div>
+                <div style="font-size: 11px; color: {p['sub']}; margin-top: 2px;">실제 경기 결과 분포</div>
             </td>
             <td colspan="2" bgcolor="{p['kpi_bg']}" style="background-color: {p['kpi_bg']}; padding: 13px 8px; text-align: center; border-bottom: 1px solid {p['bd_strong']};">
-                <div style="font-size: 11.5px; color: {p['sub']}; font-weight: 700;">💰 {sel_bm} 정배 ROI</div>
-                <div style="font-size: 18px; font-weight: 900; color: {sel_roi_fg}; margin-top: 3px;">{sel_roi_val:+.1f}%</div>
+                <div style="font-size: 11.5px; color: {p['sub']}; font-weight: 700;">💰 정배 / 역배 ROI</div>
+                <div style="font-size: 17px; font-weight: 900; margin-top: 3px; white-space: nowrap;">{fmd_roi_html}</div>
                 <div style="font-size: 11px; color: {p['sub']};">균등 금액 베팅 기준</div>
             </td>
         </tr>
@@ -405,21 +521,35 @@ def _generate_fixed18_infographic_html(
         </tr>
         <tr>
             <th colspan="6" bgcolor="{p['sec_bg']}" style="background-color: {p['sec_bg']}; padding: 9px 16px; font-size: 13.5px; color: {p['sec_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">
-                1️⃣ 해외 10개사별 18시 정배 적중률 &amp; 수익률(ROI) 비교
+                1️⃣ [{clean_bm_label}] 정배 · 중배 · 역배 비율 &amp; 적중률 · ROI 분석
             </th>
         </tr>
         <tr>
-            <th bgcolor="{p['th_bg']}" style="padding: 8px 6px; font-size: 12px; color: {p['th_fg']}; text-align: left;">배당 업체</th>
+            <th bgcolor="{p['th_bg']}" style="padding: 8px 8px; font-size: 12px; color: {p['th_fg']}; text-align: left;">구분</th>
+            <th bgcolor="{p['th_bg']}" style="padding: 8px 4px; font-size: 12px; color: {p['th_fg']}; text-align: center;">적중/전체</th>
+            <th bgcolor="{p['th_bg']}" style="padding: 8px 6px; font-size: 12px; color: {p['th_fg']}; text-align: center;">실제 출현 비율</th>
+            <th bgcolor="{p['th_bg']}" style="padding: 8px 4px; font-size: 12px; color: {p['th_fg']}; text-align: center;">평균 배당</th>
+            <th bgcolor="{p['th_bg']}" style="padding: 8px 4px; font-size: 12px; color: {p['th_fg']}; text-align: center;">기대대비</th>
+            <th bgcolor="{p['th_bg']}" style="padding: 8px 4px; font-size: 12px; color: {p['th_fg']}; text-align: center;">균등 ROI</th>
+        </tr>
+        {fmd_trs}
+        <tr>
+            <th colspan="6" bgcolor="{p['sec_bg']}" style="background-color: {p['sec_bg']}; padding: 9px 16px; font-size: 13.5px; color: {p['sec_fg']}; text-align: left; border-top: 1px solid {p['bd_strong']}; border-bottom: 1px solid {p['bd_strong']};">
+                2️⃣ 해외 10개사별 18시 정·중·역배 적중률 &amp; ROI 비교
+            </th>
+        </tr>
+        <tr>
+            <th bgcolor="{p['th_bg']}" style="padding: 8px 8px; font-size: 12px; color: {p['th_fg']}; text-align: left;">배당 업체</th>
             <th bgcolor="{p['th_bg']}" style="padding: 8px 4px; font-size: 12px; color: {p['th_fg']}; text-align: center;">표본</th>
             <th bgcolor="{p['th_bg']}" style="padding: 8px 6px; font-size: 12px; color: {p['th_fg']}; text-align: center;">정배 적중률</th>
-            <th bgcolor="{p['th_bg']}" style="padding: 8px 4px; font-size: 12px; color: {p['th_fg']}; text-align: center;">기대승률</th>
-            <th bgcolor="{p['th_bg']}" style="padding: 8px 4px; font-size: 12px; color: {p['th_fg']}; text-align: center;">기대대비</th>
+            <th bgcolor="{p['th_bg']}" style="padding: 8px 4px; font-size: 12px; color: {p['th_fg']}; text-align: center;">중배 비율</th>
+            <th bgcolor="{p['th_bg']}" style="padding: 8px 4px; font-size: 12px; color: {p['th_fg']}; text-align: center;">역배 비율</th>
             <th bgcolor="{p['th_bg']}" style="padding: 8px 4px; font-size: 12px; color: {p['th_fg']}; text-align: center;">정배 ROI</th>
         </tr>
         {bm_trs}
         <tr>
             <th colspan="6" bgcolor="{p['sec_bg']}" style="background-color: {p['sec_bg']}; padding: 9px 16px; font-size: 13.5px; color: {p['sec_fg']}; text-align: left; border-top: 1px solid {p['bd_strong']}; border-bottom: 1px solid {p['bd_strong']};">
-                2️⃣ [{sel_bm}] 18시 배당 구간별 실제 적중률 &amp; ROI
+                3️⃣ [{clean_bm_label}] 18시 배당 구간별 실제 적중률 &amp; ROI
             </th>
         </tr>
         <tr>
@@ -433,21 +563,21 @@ def _generate_fixed18_infographic_html(
         {bk_trs}
         <tr>
             <th colspan="6" bgcolor="{p['sec_bg']}" style="background-color: {p['sec_bg']}; padding: 9px 16px; font-size: 13.5px; color: {p['sec_fg']}; text-align: left; border-top: 1px solid {p['bd_strong']}; border-bottom: 1px solid {p['bd_strong']};">
-                3️⃣ 리그별 [{sel_bm}] 18시 배당 신뢰도 (정배 · 무승부 · 역배)
+                4️⃣ 리그별 [{clean_bm_label}] 정·중·역배 비율 &amp; {sel_ou} 오버율
             </th>
         </tr>
         <tr>
-            <th bgcolor="{p['th_bg']}" style="padding: 8px 8px; font-size: 12px; color: {p['th_fg']}; text-align: left;">리그명</th>
-            <th bgcolor="{p['th_bg']}" style="padding: 8px 4px; font-size: 12px; color: {p['th_fg']}; text-align: center;">표본</th>
+            <th bgcolor="{p['th_bg']}" style="padding: 8px 8px; font-size: 12px; color: {p['th_fg']}; text-align: left;">리그명 (표본)</th>
             <th bgcolor="{p['th_bg']}" style="padding: 8px 6px; font-size: 12px; color: {p['th_fg']}; text-align: center;">정배 적중률</th>
+            <th bgcolor="{p['th_bg']}" style="padding: 8px 4px; font-size: 12px; color: {p['th_fg']}; text-align: center;">중배 비율</th>
+            <th bgcolor="{p['th_bg']}" style="padding: 8px 4px; font-size: 12px; color: {p['th_fg']}; text-align: center;">역배 비율</th>
             <th bgcolor="{p['th_bg']}" style="padding: 8px 4px; font-size: 12px; color: {p['th_fg']}; text-align: center;">정배 ROI</th>
-            <th bgcolor="{p['th_bg']}" style="padding: 8px 4px; font-size: 12px; color: {p['th_fg']}; text-align: center;">무승부율</th>
-            <th bgcolor="{p['th_bg']}" style="padding: 8px 4px; font-size: 12px; color: {p['th_fg']}; text-align: center;">역배율</th>
+            <th bgcolor="{p['th_bg']}" style="padding: 8px 4px; font-size: 12px; color: {p['th_fg']}; text-align: center;">{sel_ou} 오버율</th>
         </tr>
         {lg_trs}
         <tr>
             <th colspan="6" bgcolor="{p['sec_bg']}" style="background-color: {p['sec_bg']}; padding: 9px 16px; font-size: 13.5px; color: {p['sec_fg']}; text-align: left; border-top: 1px solid {p['bd_strong']}; border-bottom: 1px solid {p['bd_strong']};">
-                4️⃣ 18시 배당 vs 킥오프 직전 피나클 마감 배당 흐름 검증 (정배 기준)
+                5️⃣ 18시 배당 vs 킥오프 직전 피나클 마감 배당 흐름 검증 (정배 기준)
             </th>
         </tr>
         <tr>
@@ -459,12 +589,12 @@ def _generate_fixed18_infographic_html(
         {fl_trs}
         <tr>
             <th colspan="6" bgcolor="#0f172a" style="background-color: #0f172a; padding: 9px 16px; font-size: 13px; color: #fbbf24; text-align: left; border-top: 1px solid {p['bd_strong']};">
-                📖 처음 보시는 분들을 위한 18시 고정 배당 검증 쉬운 설명서
+                📖 처음 보시는 분들을 위한 정·중·역배 및 18시 배당 쉬운 설명서
             </th>
         </tr>
         <tr>
             <td colspan="6" bgcolor="{p['row2']}" style="background-color: {p['row2']}; padding: 12px 18px; font-size: 12.5px; color: {p['body']}; line-height: 1.8; text-align: left;">
-                <b style="color: {p['txt']};">① 18시 고정 배당이란?</b> 매일 한국시간 오후 6시에 해외 10개사 배당을 동일 기준으로 박제해, 어느 업체·어느 배당 구간이 실제 경기 결과를 가장 정확히 맞추는지 누적 검증하는 지표입니다.<br>
+                <b style="color: {p['txt']};">① 정배 · 중배 · 역배란?</b> 각 경기의 승·무·패 배당 중 가장 낮은 배당을 <b>정배</b>, 중간 배당을 <b>중배</b>, 가장 높은 배당을 <b>역배</b>로 분류해 실제 출현 비율과 수익률(ROI)을 비교합니다.<br>
                 <b style="color: {p['txt']};">② 기대대비(%p) &amp; ROI:</b> 마진을 제거한 이론 기대승률보다 실제 적중률이 높으면(+), 그리고 ROI가 (+)면 해당 구간에 실제 가치가 있다는 신호입니다.<br>
                 <b style="color: {p['txt']};">③ 마감 배당 하락(-3%↓):</b> 오후 6시보다 킥오프 직전 피나클 배당이 3% 이상 내려갔다면, 경기 직전 스마트 머니(자금)가 강하게 유입됐다는 뜻입니다.
             </td>
@@ -477,13 +607,13 @@ def _generate_fixed18_infographic_html(
         </tr>
     </table>
     """
-
+# ==================== PART 1 끝 (엔터 1번 후 PART 2 붙여넣기) ====================
+# ==================== PART 2 시작 ====================
 
 def render_tab10(spreadsheet_id):
-    st.subheader("🎯 18시 고정 배당 적중률 판독기 (해외 10개사 · 배당구간 · 마감흐름 검증)")
+    st.subheader("🎯 18시 고정 배당 적중률 판독기 (해외 10개사 · 정·중·역배 · 언오버 · 마감흐름 검증)")
     st.caption(
-        "매일 18:00 자동 수집되는 7개사와 스마트폰 AI가 채운 3개사(`10x10`, `stake`, `bet365`)를 "
-        "`경기내용` 최종 스코어와 연동해 적중률을 검증합니다. "
+        "매일 18:00 수집되는 해외 10개사 배당을 `경기내용` 최종 스코어와 연동해 적중률과 수익률(ROI)을 검증합니다. "
         f"*(배트맨 미적용 수집전용 리그 `{', '.join(sorted(ARCHIVE_ONLY_LEAGUES))}`는 적중률 통계에서 자동 분리됩니다.)*"
     )
 
@@ -564,6 +694,7 @@ def render_tab10(spreadsheet_id):
             "en_h": en_h, "en_a": en_a, "kr_h": kr_h, "kr_a": kr_a,
             "status": m_status,
             "score_str": matched["score_str"] if matched else "-",
+            "total_goals": matched["total_goals"] if matched else None,
             "result": matched["result"] if matched else None,
             "bm_odds": bm_odds, "pin_close": pin_close,
             "collected_18": str(row.get("18시수집시각(KST)", "")).strip(),
@@ -582,15 +713,15 @@ def render_tab10(spreadsheet_id):
     k3.metric("미매핑 영문팀", f"{unmapped_cnt}팀")
     k4.metric("수집전용(3개리그)", f"{len(archive_records)}경기")
 
-    pin_fav_hits, pin_fav_tot = 0, 0
+    avg_fav_hits, avg_fav_tot = 0, 0
     for r in matched_recs:
-        fi = _calc_fav_info(*r["bm_odds"]["pinnacle"])
+        fi = _calc_fav_info(*_get_selected_odds(r, AVG_ALL10_LABEL))
         if fi:
-            pin_fav_tot += 1
+            avg_fav_tot += 1
             if r["result"] == fi["fav_side"]:
-                pin_fav_hits += 1
-    pin_fav_rate = f"{(pin_fav_hits / pin_fav_tot * 100):.1f}%" if pin_fav_tot > 0 else "-"
-    k5.metric("피나클 18시 정배 적중률", pin_fav_rate, f"{pin_fav_hits}/{pin_fav_tot}" if pin_fav_tot else None)
+                avg_fav_hits += 1
+    avg_fav_rate = f"{(avg_fav_hits / avg_fav_tot * 100):.1f}%" if avg_fav_tot > 0 else "-"
+    k5.metric("10개사 평균 정배 적중률", avg_fav_rate, f"{avg_fav_hits}/{avg_fav_tot}" if avg_fav_tot else None)
 
     # 2) 미매핑 영문팀 원클릭 정리 (배트맨 대상 리그만 표시)
     with st.expander(f"🔗 미매핑 영문팀 원클릭 한글 연결 ({unmapped_cnt}팀 대기 · 수집전용 3개 리그 제외)", expanded=(unmapped_cnt > 0)):
@@ -632,12 +763,13 @@ def render_tab10(spreadsheet_id):
 
     st.markdown("---")
 
-    # 3) 분석 필터 + 리포트 테마
+    # 3) 분석 필터 (리그 / 기준 업체·평균 / 언오버 기준점 1.5~6.5 / 테마)
     leagues_avail = ["전체 (배트맨 대상)"] + sorted({r["league"] for r in records if r["league"]})
-    fc1, fc2, fc3 = st.columns([1.2, 1.3, 1.0])
-    sel_league = fc1.selectbox("분석 대상 리그", leagues_avail, index=0, key="t10_filter_league")
-    sel_bm = fc2.selectbox("상세 분석 기준 업체 (자동 7개사 + AI 3개사)", FIXED18_BOOKMAKERS, index=0, key="t10_filter_bm")
-    theme_choice = fc3.radio("🎨 리포트 테마", ["🌙 다크", "☀️ 라이트"], index=0, horizontal=True, key="t10_theme_mode")
+    fc1, fc2, fc3, fc4 = st.columns([1.2, 1.4, 0.9, 1.0])
+    sel_league = fc1.selectbox("🏆 분석 대상 리그", leagues_avail, index=0, key="t10_filter_league")
+    sel_bm_opt = fc2.selectbox("🏢 상세 분석 기준 (평균 / 개별 업체)", BM_SELECT_OPTIONS, index=0, key="t10_filter_bm")
+    sel_ou = float(fc3.selectbox("⚡ 언오버 기준점", OU_LINE_OPTIONS, index=OU_LINE_OPTIONS.index(2.5), key="t10_ou_line"))
+    theme_choice = fc4.radio("🎨 리포트 테마", ["🌙 다크", "☀️ 라이트"], index=0, horizontal=True, key="t10_theme_mode")
     theme_mode = "dark" if "다크" in theme_choice else "light"
 
     filtered_recs = [r for r in records if sel_league.startswith("전체") or r["league"] == sel_league]
@@ -646,11 +778,87 @@ def render_tab10(spreadsheet_id):
     if not filtered_matched:
         st.info(
             "💡 선택한 조건에서 `경기내용` 시트와 매칭된 종료 경기가 아직 없습니다. "
-            "경기가 끝나고 `경기내용` 시트에 최종 스코어를 입력하면 아래 4가지 적중률 통계와 인포그래픽 보고서가 자동으로 생성됩니다."
+            "경기가 끝나고 `경기내용` 시트에 최종 스코어를 입력하면 아래 5가지 적중률 통계와 인포그래픽 보고서가 자동으로 생성됩니다."
         )
     else:
-        # [통계 1] 10개 업체별 18시 정배 적중률 & ROI 비교
-        st.markdown("### 1️⃣ 해외 10개사별 18시 정배 적중률 & 수익률(ROI) 비교")
+        # [통계 1] 선택 기준 정배 · 중배 · 역배 비율 & 적중률 · ROI 분석
+        st.markdown(f"### 1️⃣ [{sel_bm_opt}] 정배 · 중배 · 역배 비율 & 적중률 · ROI 분석")
+        fmd_acc = {
+            "fav": {"n": 0, "hit": 0, "odd_sum": 0.0, "ret": 0.0, "prob_sum": 0.0},
+            "mid": {"n": 0, "hit": 0, "odd_sum": 0.0, "ret": 0.0, "prob_sum": 0.0},
+            "dog": {"n": 0, "hit": 0, "odd_sum": 0.0, "ret": 0.0, "prob_sum": 0.0},
+        }
+        side_acc = {s: {"n": 0, "hit": 0, "ret": 0.0} for s in ("홈승", "무승부", "원정승")}
+
+        for r in filtered_matched:
+            oh, od, oa = _get_selected_odds(r, sel_bm_opt)
+            fi = _calc_fav_info(oh, od, oa)
+            if not fi:
+                continue
+
+            for s_name, s_odd in (("홈승", oh), ("무승부", od), ("원정승", oa)):
+                side_acc[s_name]["n"] += 1
+                if r["result"] == s_name:
+                    side_acc[s_name]["hit"] += 1
+                    side_acc[s_name]["ret"] += s_odd
+
+            for k_fmd, side_k, odd_k, prob_k in (
+                ("fav", fi["fav_side"], fi["fav_odd"], fi["fav_fair_prob"]),
+                ("mid", fi["mid_side"], fi["mid_odd"], fi["mid_fair_prob"]),
+                ("dog", fi["dog_side"], fi["dog_odd"], fi["dog_fair_prob"]),
+            ):
+                fmd_acc[k_fmd]["n"] += 1
+                fmd_acc[k_fmd]["odd_sum"] += odd_k
+                fmd_acc[k_fmd]["prob_sum"] += prob_k
+                if r["result"] == side_k:
+                    fmd_acc[k_fmd]["hit"] += 1
+                    fmd_acc[k_fmd]["ret"] += odd_k
+
+        fmd_raw = {}
+        fmd_rows = []
+        for k_fmd, lbl_fmd in (("fav", "🔵 정배 (최저배당)"), ("mid", "🟡 중배 (중간배당)"), ("dog", "🔴 역배 (최고배당)")):
+            d = fmd_acc[k_fmd]
+            if d["n"] > 0:
+                pct = (d["hit"] / d["n"]) * 100.0
+                exp_p = d["prob_sum"] / d["n"]
+                avg_o = d["odd_sum"] / d["n"]
+                roi_v = ((d["ret"] - d["n"]) / d["n"]) * 100.0
+                fmd_raw[k_fmd] = {
+                    "n": d["n"], "hit": d["hit"], "pct": pct, "avg_odd": avg_o,
+                    "exp_pct": exp_p, "diff": pct - exp_p, "roi": roi_v,
+                }
+                fmd_rows.append({
+                    "구분": lbl_fmd,
+                    "적중 / 전체": f"{d['hit']} / {d['n']}경기",
+                    "실제 출현 비율": f"{pct:.1f}%",
+                    "평균 배당": f"{avg_o:.2f}배",
+                    "기대승률": f"{exp_p:.1f}%",
+                    "기대 대비": f"{pct - exp_p:+.1f}%p",
+                    "균등베팅 ROI": f"{roi_v:+.1f}%",
+                })
+        if fmd_rows:
+            st.dataframe(pd.DataFrame(fmd_rows), use_container_width=True, hide_index=True)
+
+        hda_raw = {}
+        s_rows = []
+        for s_name in ("홈승", "무승부", "원정승"):
+            ss_i = side_acc[s_name]
+            if ss_i["n"] > 0:
+                sp = (ss_i["hit"] / ss_i["n"]) * 100.0
+                sr = ((ss_i["ret"] - ss_i["n"]) / ss_i["n"]) * 100.0
+                hda_raw[s_name] = {"pct": sp, "roi": sr}
+                s_rows.append({
+                    "결과 구분": s_name, "경기 수": ss_i["n"], "적중 수": ss_i["hit"],
+                    "실제 비율": f"{sp:.1f}%", "균등베팅 ROI": f"{sr:+.1f}%",
+                })
+        if s_rows:
+            st.caption(f"[{sel_bm_opt}] 홈승 / 무승부 / 원정승 전체 분포 및 ROI")
+            st.dataframe(pd.DataFrame(s_rows), use_container_width=True, hide_index=True)
+
+        st.markdown("---")
+
+        # [통계 2] 해외 10개사별 18시 정·중·역배 적중률 & ROI 비교 (자동/AI 표기 없음)
+        st.markdown("### 2️⃣ 해외 10개사별 18시 정·중·역배 적중률 & ROI 비교")
         bm_rows, bm_raw_list = [], []
         for bm in FIXED18_BOOKMAKERS:
             n_tot, fav_hit, mid_hit, dog_hit = 0, 0, 0, 0
@@ -669,33 +877,69 @@ def render_tab10(spreadsheet_id):
                 else:
                     dog_hit += 1
             if n_tot > 0:
-                actual_fav_pct = (fav_hit / n_tot) * 100.0
-                exp_fav_pct = fav_prob_sum / n_tot
-                roi_pct = ((fav_ret - n_tot) / n_tot) * 100.0
-                grp_lbl = "자동" if bm in AUTO_7_BOOKMAKERS else "AI"
+                fav_p = (fav_hit / n_tot) * 100.0
+                mid_p = (mid_hit / n_tot) * 100.0
+                dog_p = (dog_hit / n_tot) * 100.0
+                exp_p = fav_prob_sum / n_tot
+                roi_p = ((fav_ret - n_tot) / n_tot) * 100.0
                 bm_raw_list.append({
-                    "bm": bm, "grp": grp_lbl, "n": n_tot, "hit": fav_hit,
-                    "act_pct": actual_fav_pct, "exp_pct": exp_fav_pct,
-                    "diff": actual_fav_pct - exp_fav_pct, "roi": roi_pct,
+                    "bm": bm, "n": n_tot, "hit": fav_hit,
+                    "fav_pct": fav_p, "mid_pct": mid_p, "dog_pct": dog_p,
+                    "exp_pct": exp_p, "diff": fav_p - exp_p, "roi": roi_p,
                 })
                 bm_rows.append({
-                    "구분": f"{grp_lbl}({'7' if grp_lbl == '자동' else '3'})",
                     "배당 업체": bm,
                     "표본(경기)": n_tot,
-                    "정배 적중": f"{fav_hit}승 ({actual_fav_pct:.1f}%)",
-                    "기대승률(마진제거)": f"{exp_fav_pct:.1f}%",
-                    "기대 대비 차이": f"{actual_fav_pct - exp_fav_pct:+.1f}%p",
-                    "정배 ROI": f"{roi_pct:+.1f}%",
-                    "중배 비율": f"{(mid_hit / n_tot * 100):.1f}%",
-                    "역배 비율": f"{(dog_hit / n_tot * 100):.1f}%",
+                    "정배 적중": f"{fav_hit}승 ({fav_p:.1f}%)",
+                    "중배 비율": f"{mid_p:.1f}%",
+                    "역배 비율": f"{dog_p:.1f}%",
+                    "기대승률(마진제거)": f"{exp_p:.1f}%",
+                    "기대 대비": f"{fav_p - exp_p:+.1f}%p",
+                    "정배 ROI": f"{roi_p:+.1f}%",
                 })
+
+        # 전체 10개사 평균 요약 행 산출
+        avg10_bm_row = None
+        a10_n = a10_fh = a10_mh = a10_dh = 0
+        a10_ret = 0.0
+        for r in filtered_matched:
+            fi10 = _calc_fav_info(*_get_selected_odds(r, AVG_ALL10_LABEL))
+            if not fi10:
+                continue
+            a10_n += 1
+            if r["result"] == fi10["fav_side"]:
+                a10_fh += 1
+                a10_ret += fi10["fav_odd"]
+            elif r["result"] == fi10["mid_side"]:
+                a10_mh += 1
+            else:
+                a10_dh += 1
+        if a10_n > 0:
+            avg10_bm_row = {
+                "n": a10_n,
+                "fav_pct": (a10_fh / a10_n) * 100.0,
+                "mid_pct": (a10_mh / a10_n) * 100.0,
+                "dog_pct": (a10_dh / a10_n) * 100.0,
+                "roi": ((a10_ret - a10_n) / a10_n) * 100.0,
+            }
+            bm_rows.append({
+                "배당 업체": AVG_ALL10_LABEL,
+                "표본(경기)": a10_n,
+                "정배 적중": f"{a10_fh}승 ({avg10_bm_row['fav_pct']:.1f}%)",
+                "중배 비율": f"{avg10_bm_row['mid_pct']:.1f}%",
+                "역배 비율": f"{avg10_bm_row['dog_pct']:.1f}%",
+                "기대승률(마진제거)": "-",
+                "기대 대비": "-",
+                "정배 ROI": f"{avg10_bm_row['roi']:+.1f}%",
+            })
+
         if bm_rows:
             st.dataframe(pd.DataFrame(bm_rows), use_container_width=True, hide_index=True)
 
         st.markdown("---")
 
-        # [통계 2] 선택 업체 배당 구간별 적중률 & ROI
-        st.markdown(f"### 2️⃣ [{sel_bm}] 18시 배당 구간별 실제 승률 & ROI")
+        # [통계 3] 선택 기준 배당 구간별 적중률 & ROI
+        st.markdown(f"### 3️⃣ [{sel_bm_opt}] 18시 배당 구간별 실제 승률 & ROI")
         bucket_mode = st.radio(
             "집계 기준",
             ["승/무/패 전체 선택지 기준 (표본 3배·구간 정밀 검증)", "18시 정배(최저배당)만 기준"],
@@ -703,19 +947,12 @@ def render_tab10(spreadsheet_id):
             key="t10_bucket_mode"
         )
         bucket_stats = {lbl: {"n": 0, "hit": 0, "ret": 0.0, "prob_sum": 0.0} for _, lbl in ODD_BUCKETS}
-        side_stats = {s: {"n": 0, "hit": 0, "ret": 0.0} for s in ("홈승", "무승부", "원정승")}
 
         for r in filtered_matched:
-            oh, od, oa = r["bm_odds"][sel_bm]
+            oh, od, oa = _get_selected_odds(r, sel_bm_opt)
             fi = _calc_fav_info(oh, od, oa)
             if not fi:
                 continue
-
-            for s_name, s_odd in (("홈승", oh), ("무승부", od), ("원정승", oa)):
-                side_stats[s_name]["n"] += 1
-                if r["result"] == s_name:
-                    side_stats[s_name]["hit"] += 1
-                    side_stats[s_name]["ret"] += s_odd
 
             items = [("홈승", oh), ("무승부", od), ("원정승", oa)] if bucket_mode.startswith("승/무/패") else [(fi["fav_side"], fi["fav_odd"])]
             for s_name, s_odd in items:
@@ -746,64 +983,57 @@ def render_tab10(spreadsheet_id):
         if b_rows:
             st.dataframe(pd.DataFrame(b_rows), use_container_width=True, hide_index=True)
         else:
-            st.caption(f"[{sel_bm}] 배당이 기록된 종료 경기가 아직 없습니다.")
-
-        s_rows = []
-        for s_name in ("홈승", "무승부", "원정승"):
-            ss_i = side_stats[s_name]
-            if ss_i["n"] > 0:
-                s_rows.append({
-                    "결과 구분": s_name, "경기 수": ss_i["n"], "적중 수": ss_i["hit"],
-                    "실제 비율": f"{(ss_i['hit'] / ss_i['n'] * 100):.1f}%",
-                    "균등베팅 ROI": f"{((ss_i['ret'] - ss_i['n']) / ss_i['n'] * 100):+.1f}%",
-                })
-        if s_rows:
-            st.caption(f"[{sel_bm}] 홈승 / 무승부 / 원정승 전체 균등베팅 결과")
-            st.dataframe(pd.DataFrame(s_rows), use_container_width=True, hide_index=True)
+            st.caption(f"[{sel_bm_opt}] 배당이 기록된 종료 경기가 아직 없습니다.")
 
         st.markdown("---")
 
-        # [통계 3] 리그별 18시 배당 신뢰도
-        st.markdown(f"### 3️⃣ 리그별 [{sel_bm}] 18시 배당 신뢰도")
+        # [통계 4] 리그별 정·중·역배 비율 & 선택 기준점 언오버율 (신규 리그 자동 반영)
+        st.markdown(f"### 4️⃣ 리그별 [{sel_bm_opt}] 정·중·역배 비율 & {sel_ou} 오버율")
         lg_map = {}
         for r in filtered_matched:
-            fi = _calc_fav_info(*r["bm_odds"][sel_bm])
+            fi = _calc_fav_info(*_get_selected_odds(r, sel_bm_opt))
             if not fi:
                 continue
-            d = lg_map.setdefault(r["league"], {"n": 0, "fav_hit": 0, "fav_ret": 0.0, "draw": 0, "dog": 0})
+            d = lg_map.setdefault(r["league"], {"n": 0, "fav_hit": 0, "mid_hit": 0, "dog_hit": 0, "fav_ret": 0.0, "ov_hit": 0})
             d["n"] += 1
             if r["result"] == fi["fav_side"]:
                 d["fav_hit"] += 1
                 d["fav_ret"] += fi["fav_odd"]
-            if r["result"] == "무승부":
-                d["draw"] += 1
-            if r["result"] == fi["dog_side"]:
-                d["dog"] += 1
+            elif r["result"] == fi["mid_side"]:
+                d["mid_hit"] += 1
+            else:
+                d["dog_hit"] += 1
+            if r["total_goals"] is not None and r["total_goals"] > sel_ou:
+                d["ov_hit"] += 1
 
         lg_rows, lg_raw_list = [], []
         for lg_k, d in sorted(lg_map.items(), key=lambda x: x[1]["n"], reverse=True):
             fav_p = (d["fav_hit"] / d["n"]) * 100.0
+            mid_p = (d["mid_hit"] / d["n"]) * 100.0
+            dog_p = (d["dog_hit"] / d["n"]) * 100.0
             roi_l = ((d["fav_ret"] - d["n"]) / d["n"]) * 100.0
-            dr_p = (d["draw"] / d["n"]) * 100.0
-            dg_p = (d["dog"] / d["n"]) * 100.0
+            ov_p = (d["ov_hit"] / d["n"]) * 100.0
             lg_raw_list.append({
                 "league": lg_k, "n": d["n"], "fav_hit": d["fav_hit"],
-                "fav_pct": fav_p, "roi": roi_l, "draw_pct": dr_p, "dog_pct": dg_p,
+                "fav_pct": fav_p, "mid_pct": mid_p, "dog_pct": dog_p,
+                "roi": roi_l, "ov_pct": ov_p,
             })
             lg_rows.append({
-                "리그명": lg_k, "표본(경기)": d["n"],
+                "리그명": lg_k,
+                "표본(경기)": d["n"],
                 "정배 적중률": f"{fav_p:.1f}% ({d['fav_hit']}승)",
+                "중배 비율": f"{mid_p:.1f}%",
+                "역배 비율": f"{dog_p:.1f}%",
                 "정배 ROI": f"{roi_l:+.1f}%",
-                "무승부 비율": f"{dr_p:.1f}%",
-                "역배 비율": f"{dg_p:.1f}%",
+                f"{sel_ou} 오버율": f"{ov_p:.1f}% ({d['ov_hit']}/{d['n']})",
             })
         if lg_rows:
             st.dataframe(pd.DataFrame(lg_rows), use_container_width=True, hide_index=True)
 
         st.markdown("---")
 
-        # [통계 4] 18시 배당 vs 킥오프 직전 피나클 마감 배당 흐름 검증
-        st.markdown("### 4️⃣ 18시 배당 vs 킥오프 직전 마감 배당 흐름 검증 (피나클 기준)")
+        # [통계 5] 18시 배당 vs 킥오프 직전 피나클 마감 배당 흐름 검증
+        st.markdown("### 5️⃣ 18시 배당 vs 킥오프 직전 마감 배당 흐름 검증 (피나클 기준)")
         st.caption("오후 6시 배당 대비 킥오프 35분 전 피나클 마감 배당이 하락(자금 유입)했는지, 상승(자금 이탈)했는지에 따른 실제 적중률 비교입니다.")
         flow_groups = {
             "📉 배당 하락 (-3% 이하 · 마감 자금 유입)": {"n": 0, "hit": 0, "ret18": 0.0},
@@ -872,17 +1102,22 @@ def render_tab10(spreadsheet_id):
             else:
                 st.caption("아직 마감 배당까지 함께 수집된 종료 경기가 없습니다.")
 
-        # [신규] 카페·블로그 공용 적중률 종합 보고서 인포그래픽 원클릭 복사
+        # [카페·블로그 공용] 적중률 종합 보고서 인포그래픽 원클릭 복사
         st.markdown("---")
         with st.expander("📊 / 📋 [네이버 카페 · 구글 블로그 공용] 18시 고정 배당 적중률 종합 보고서 인포그래픽 복사 (추천 ⭐)", expanded=True):
             st.caption("순수 HTML 단일 테이블 + 텍스트 게이지바(`█░`)로 제작되어 네이버 카페·구글 블로그 어디에 붙여넣어도 깨짐 없이 그대로 출력됩니다.")
             ig_html = _generate_fixed18_infographic_html(
-                sel_league, sel_bm, len(filtered_matched),
-                bm_raw_list, bucket_raw_list, lg_raw_list, flow_fav_raw_list,
+                sel_league, sel_bm_opt, sel_ou, len(filtered_matched),
+                fmd_raw, hda_raw, bm_raw_list, avg10_bm_row,
+                bucket_raw_list, lg_raw_list, flow_fav_raw_list,
                 theme_mode=theme_mode
             )
-            calc_h = min(1950, 780 + (len(bm_raw_list) + len(bucket_raw_list) + len(lg_raw_list)) * 34)
-            render_clipboard_component(ig_html, f"t10_fixed18_ig_{sel_league}_{sel_bm}_{theme_mode}", height=calc_h)
+            calc_h = min(2150, 920 + (len(bm_raw_list) + len(bucket_raw_list) + len(lg_raw_list)) * 34)
+            render_clipboard_component(
+                ig_html,
+                f"t10_fixed18_ig_{sel_league}_{sel_bm_opt}_{sel_ou}_{theme_mode}",
+                height=calc_h
+            )
 
     st.markdown("---")
 
@@ -896,7 +1131,7 @@ def render_tab10(spreadsheet_id):
     for r in reversed(filtered_recs):
         if st_filter != "전체" and r["status"] != st_filter:
             continue
-        oh, od, oa = r["bm_odds"][sel_bm]
+        oh, od, oa = _get_selected_odds(r, sel_bm_opt)
         ch, cd, ca = r["pin_close"]
         odds_18_str = f"{oh:.2f} / {od:.2f} / {oa:.2f}" if None not in (oh, od, oa) else "-"
         pin_c_str = f"{ch:.2f} / {cd:.2f} / {ca:.2f}" if None not in (ch, cd, ca) else "-"
@@ -904,7 +1139,7 @@ def render_tab10(spreadsheet_id):
             "상태": r["status"], "리그": r["league"], "시작(KST)": r["kickoff"],
             "홈팀": r["kr_h"] if r["kr_h"] else f"(미매핑) {r['en_h']}",
             "원정팀": r["kr_a"] if r["kr_a"] else f"(미매핑) {r['en_a']}",
-            f"18시 {sel_bm}": odds_18_str, "피나클 마감": pin_c_str,
+            f"18시 {sel_bm_opt}": odds_18_str, "피나클 마감": pin_c_str,
             "스코어": r["score_str"], "결과": r["result"] if r["result"] else "-",
         })
     if detail_rows:
@@ -919,12 +1154,13 @@ def render_tab10(spreadsheet_id):
             st.caption("추후 배트맨 대상 리그 편입 대비용으로 배당만 계속 누적 중인 경기들입니다. 적중률 및 미매핑 통계에는 영향을 주지 않습니다.")
             arc_rows = []
             for ar in reversed(archive_records):
-                oh, od, oa = ar["bm_odds"][sel_bm]
+                oh, od, oa = _get_selected_odds(ar, sel_bm_opt)
                 ch, cd, ca = ar["pin_close"]
                 arc_rows.append({
                     "리그": ar["league"], "시작(KST)": ar["kickoff"],
                     "홈팀(영문)": ar["en_h"], "원정팀(영문)": ar["en_a"],
-                    f"18시 {sel_bm}": f"{oh:.2f} / {od:.2f} / {oa:.2f}" if None not in (oh, od, oa) else "-",
+                    f"18시 {sel_bm_opt}": f"{oh:.2f} / {od:.2f} / {oa:.2f}" if None not in (oh, od, oa) else "-",
                     "피나클 마감": f"{ch:.2f} / {cd:.2f} / {ca:.2f}" if None not in (ch, cd, ca) else "-",
                 })
             st.dataframe(pd.DataFrame(arc_rows), use_container_width=True, hide_index=True)
+# ==================== PART 2 끝 ====================
