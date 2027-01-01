@@ -4199,7 +4199,7 @@ def _build_matchup_preview_data(
         "h2h_summary": _compute_h2h_summary(df_stats, home_team, away_team),
     }
 # ==================== PART 4 끝 (엔터 1번 후 PART 5 붙여넣기) ====================
-# ==================== PART 5 시작 ====================
+# ==================== PART 5-1 시작 ====================
 
 def _render_matchup_odds_band_controls(key_prefix, default_h_odd, default_a_odd, default_hc, default_ou):
     """[서브탭 4 공용] 양 팀 맞춤 배당대 전적 설정 UI (기본 허용 오차 ±0.05)"""
@@ -4338,6 +4338,7 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
         "📋 개별 팀 종합 스카우팅",
         "⚔️ 1:1 매치 프리뷰 & 승부 예측",
         "🌍 리그별 DNA 대시보드",
+        "📦 올인원 경기 리포트",
     ]
 
     if "t8_pending_preview" in st.session_state:
@@ -4370,8 +4371,16 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
     if "t8_jump_notice" in st.session_state:
         st.success(st.session_state.pop("t8_jump_notice"))
 
+    # ==================== 서브 탭 6: 📦 올인원 경기 리포트 ====================
+    if active_subtab == SUBTAB_OPTIONS[5]:
+        from tabs.all_in_one_report import render_all_in_one_report
+        render_all_in_one_report(
+            spreadsheet_id, overseas_bookmakers,
+            df_filtered, df_stats, sel_season, sel_league, theme_mode, inc_disc
+        )
+
     # ==================== 서브 탭 1: 전체 팀 파워 랭킹 + 레이더 알람 ====================
-    if active_subtab == SUBTAB_OPTIONS[0]:
+    elif active_subtab == SUBTAB_OPTIONS[0]:
         st.caption("같은 팀이라도 리그별로 분리 집계되며, 정배/역배 TOP은 5경기 이상 · 홈/원정 격차는 각 4경기 이상 표본만 엄선합니다.")
         r_c1, r_c2, r_c3 = st.columns([2, 1, 1])
         sort_opt = r_c1.selectbox(
@@ -4618,7 +4627,8 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                         height=min(760, 220 + min(10, len(df_view)) * 52),
                         include_disclaimer=inc_disc, theme_mode=theme_mode
                     )
-
+# ==================== PART 5-1 끝 (엔터 1번 후 PART 5-2 붙여넣기) ====================
+# ==================== PART 5-2 시작 ====================
     # ==================== 서브 탭 3: 개별 팀 종합 스카우팅 + 라운드스캔 배당대 맞춤 전적 ====================
     elif active_subtab == SUBTAB_OPTIONS[2]:
         with st.expander("📡 [라운드스캔 연동] 등록된 경기별 팀 종합 스카우팅 한눈에 보기 & 통합 복사", expanded=False):
@@ -5247,4 +5257,4 @@ def render_tab8_scouting(spreadsheet_id, overseas_bookmakers):
                             height=min(960, 300 + len(df_b_view) * 40),
                             include_disclaimer=inc_disc, theme_mode=theme_mode
                         )
-# ==================== PART 5 끝 ====================
+# ==================== PART 5-2 끝 ====================
