@@ -1,9 +1,14 @@
+# ==================== PART 1 시작 ====================
 import re
 import streamlit as st
 import pandas as pd
 import numpy as np
 from database import load_sheet_data
-from infographics import generate_naver_match_infographic, render_clipboard_component
+from infographics import (
+    generate_naver_match_infographic,
+    render_clipboard_component,
+    build_disclaimer_table,
+)
 
 
 def _strip_disclaimer_tr(html_str):
@@ -14,24 +19,6 @@ def _strip_disclaimer_tr(html_str):
         str(html_str),
         flags=re.IGNORECASE
     )
-
-
-def _standalone_disclaimer_html():
-    """통합 복사 맨 하단에 1회만 부착되는 단일 테이블 법적 면책 조항 (AI 오차 안내 포함)"""
-    return """
-    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 14px auto 0 auto; border-collapse: collapse; background-color: #f8fafc; border: 1px solid #cbd5e1;">
-        <tr>
-            <td bgcolor="#f8fafc" style="background-color: #f8fafc; padding: 12px 16px; text-align: left; font-size: 11.5px; color: #475569; line-height: 1.75;">
-                <div style="font-weight: 800; color: #0f172a; margin-bottom: 4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
-                • 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>
-                • 본 데이터는 AI 자동화 시스템을 통해 수집·기록되므로 일부 세부 수치에 미세한 오차가 발생할 수 있으나, 전체적인 분석 흐름과 통계 결과에는 큰 영향을 미치지 않습니다.<br>
-                • 제공되는 모든 통계 및 AI 시뮬레이션 지표는 과거 데이터와 해외 배당 흐름을 기반으로 한 순수 참고용 통계 자료입니다.<br>
-                • 스포츠 경기 특성상 돌발 변수(부상, 판정, 기후, 전술 변화 등)가 존재하므로 특정 결과의 적중을 확정하거나 보장하지 않습니다.<br>
-                • 본 자료를 바탕으로 행해진 모든 구매 및 판단에 대한 최종 책임은 이용자 본인에게 귀속되며, 채널 운영자는 일체의 민·형사상 손해배상 책임을 부담하지 않습니다.
-            </td>
-        </tr>
-    </table>
-    """
 
 
 def _to_num_val(val):
@@ -47,18 +34,41 @@ def _clean_str(val, default="-"):
     return s if s and s.lower() != "nan" else default
 
 
+def _get_row_date(r, default="-"):
+    """시트 컬럼명이 '경기날짜' 또는 '날짜' 어느 쪽이든 안전하게 추출"""
+    for k in ("경기날짜", "날짜", "Date", "date"):
+        v = _clean_str(r.get(k), "")
+        if v and v != "-":
+            return v
+    return default
+
+
+def _disclaimer_row_t5(colspan, theme_mode="dark"):
+    is_dark = (theme_mode == "dark")
+    bg = "#0f172a" if is_dark else "#f8fafc"
+    bd = "#334155" if is_dark else "#cbd5e1"
+    title_fg = "#fbbf24" if is_dark else "#0f172a"
+    body_fg = "#94a3b8" if is_dark else "#475569"
+    return f"""
+        <tr>
+            <td colspan="{colspan}" bgcolor="{bg}" style="background-color: {bg}; padding: 12px 16px; text-align: left; font-size: 11.5px; color: {body_fg}; border-top: 1px solid {bd}; line-height: 1.75;">
+                <div style="font-weight: 800; color: {title_fg}; margin-bottom: 4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
+• 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>
+• 본 데이터는 AI 자동화 시스템을 통해 수집·기록되므로 일부 세부 수치에 미세한 오차가 발생할 수 있으나, 전체적인 분석 흐름과 통계 결과에는 큰 영향을 미치지 않습니다.<br>
+• 제공되는 모든 통계 및 AI 시뮬레이션 지표는 과거 데이터와 해외 배당 흐름을 기반으로 한 순수 참고용 통계 자료입니다.<br>
+• 스포츠 경기 특성상 돌발 변수(부상, 판정, 기후, 전술 변화 등)가 존재하므로 특정 결과의 적중을 확정하거나 보장하지 않습니다.<br>
+• 본 자료를 바탕으로 행해진 모든 구매 및 판단에 대한 최종 책임은 이용자 본인에게 귀속되며, 채널 운영자는 일체의 민·형사상 손해배상 책임을 부담하지 않습니다.
+            </td>
+        </tr>
+    """
+
+
 def _extract_season_first_leg_matches(df_stats_h2h, home_team, away_team, target_season, target_league=""):
-    """
-    지정 시즌에서 두 팀의 이전 맞대결(우선: 홈/원정 반대 전반기 1차전) 기록 추출.
-    반환: {"matches": [...], "summary": str, "season": str}
-    """
+    """지정 시즌에서 두 팀의 이전 맞대결(우선: 홈/원정 반대 전반기 1차전) 기록 추출"""
     if df_stats_h2h.empty or not target_season or target_season == "전체" or "시즌" not in df_stats_h2h.columns:
         return {"matches": [], "summary": "기록 없음", "season": target_season or "-"}
 
     sn_s = df_stats_h2h["시즌"].astype(str).str.strip()
-    hm_s = df_stats_h2h["홈팀"].astype(str).str.strip()
-    aw_s = df_stats_h2h["원정팀"].astype(str).str.strip()
-
     df_sn = df_stats_h2h[sn_s == str(target_season).strip()].copy()
     if df_sn.empty:
         return {"matches": [], "summary": "기록 없음", "season": target_season}
@@ -66,27 +76,24 @@ def _extract_season_first_leg_matches(df_stats_h2h, home_team, away_team, target
     hm_sn = df_sn["홈팀"].astype(str).str.strip()
     aw_sn = df_sn["원정팀"].astype(str).str.strip()
 
-    # 1순위: 홈/원정 반대 매치업 (전반기 1차전)
     cond_rev = (hm_sn == away_team) & (aw_sn == home_team)
-    # 2순위: 동일 시즌 내 홈/원정 동일 매치업 (3로빈/컵대회 등 대비)
     cond_same = (hm_sn == home_team) & (aw_sn == away_team)
 
     df_pair = df_sn[cond_rev | cond_same].copy()
     if df_pair.empty:
         return {"matches": [], "summary": "기록 없음", "season": target_season}
 
-    # 동일 리그 기록이 있으면 해당 리그 우선 (없으면 같은 시즌 타 대회 포함)
     if target_league and target_league not in ("-", "전체") and "리그명" in df_pair.columns:
         df_lg_only = df_pair[df_pair["리그명"].astype(str).str.strip() == str(target_league).strip()]
         if not df_lg_only.empty:
             df_pair = df_lg_only
 
-    # 홈/원정 반대(1차전) 우선 정렬 + 날짜순
     df_pair["_is_rev"] = (df_pair["홈팀"].astype(str).str.strip() == away_team).astype(int)
     sort_cols = ["_is_rev"]
     sort_asc = [False]
-    if "경기날짜" in df_pair.columns:
-        sort_cols.append("경기날짜")
+    dt_col = "경기날짜" if "경기날짜" in df_pair.columns else ("날짜" if "날짜" in df_pair.columns else None)
+    if dt_col:
+        sort_cols.append(dt_col)
         sort_asc.append(True)
     df_pair = df_pair.sort_values(by=sort_cols, ascending=sort_asc)
 
@@ -103,7 +110,6 @@ def _extract_season_first_leg_matches(df_stats_h2h, home_team, away_team, target
         htot = h1 + h2
         atot = a1 + a2
 
-        # 이번 경기 홈팀(home_team) 관점 결과
         if leg_home == home_team:
             my_g, opp_g = htot, atot
             venue_tag = "홈"
@@ -111,17 +117,12 @@ def _extract_season_first_leg_matches(df_stats_h2h, home_team, away_team, target
             my_g, opp_g = atot, htot
             venue_tag = "원정"
 
-        if my_g > opp_g:
-            my_res = "승"
-        elif my_g == opp_g:
-            my_res = "무"
-        else:
-            my_res = "패"
+        my_res = "승" if my_g > opp_g else ("무" if my_g == opp_g else "패")
 
         matches.append({
             "season": _clean_str(r.get("시즌"), target_season),
             "league": _clean_str(r.get("리그명"), "-"),
-            "date": _clean_str(r.get("경기날짜"), "-"),
+            "date": _get_row_date(r, "-"),
             "leg_home": leg_home,
             "leg_away": leg_away,
             "is_reversed": is_rev,
@@ -159,11 +160,27 @@ def _extract_season_first_leg_matches(df_stats_h2h, home_team, away_team, target
     return {"matches": matches, "summary": summary, "season": target_season}
 
 
-def _generate_first_leg_card_html(home_team, away_team, first_leg_info):
-    """올 시즌 1차전(홈/원정 반대) 단독/통합 공용 상세 리포트 HTML (단일 테이블 + 면책조항)"""
+def _generate_first_leg_card_html(home_team, away_team, first_leg_info, theme_mode="dark", include_disclaimer=True):
+    """올 시즌 1차전(홈/원정 반대) 상세 리포트 HTML (다크/라이트 테마 통일)"""
     matches = first_leg_info.get("matches", [])
     if not matches:
         return ""
+
+    is_dark = (theme_mode == "dark")
+    p = {
+        "wrap_bg": "#0b1120" if is_dark else "#ffffff",
+        "wrap_bd": "#334155" if is_dark else "#1e293b",
+        "sub_bg": "#1e293b" if is_dark else "#f1f5f9",
+        "sub_fg": "#38bdf8" if is_dark else "#1e3a8a",
+        "row1": "#111827" if is_dark else "#ffffff",
+        "row2": "#172033" if is_dark else "#f8fafc",
+        "bd": "#334155" if is_dark else "#e2e8f0",
+        "bd_strong": "#475569" if is_dark else "#cbd5e1",
+        "lbl_fg": "#94a3b8" if is_dark else "#475569",
+        "body": "#cbd5e1" if is_dark else "#334155",
+        "h_col": "#38bdf8" if is_dark else "#1d4ed8",
+        "a_col": "#fb7185" if is_dark else "#e11d48",
+    }
 
     blocks_html = ""
     for idx_m, m in enumerate(matches, 1):
@@ -181,22 +198,22 @@ def _generate_first_leg_card_html(home_team, away_team, first_leg_info):
 
         stats_tr = ""
         for s_i, (lbl, l_txt, r_txt, l_num, r_num, lower_better) in enumerate(stat_rows):
-            bg = "#ffffff" if s_i % 2 == 0 else "#f8fafc"
+            bg = p["row1"] if s_i % 2 == 0 else p["row2"]
             l_win = (l_num < r_num) if lower_better else (l_num > r_num)
             r_win = (r_num < l_num) if lower_better else (r_num > l_num)
-            l_fg = "#1d4ed8" if l_win else "#334155"
-            r_fg = "#e11d48" if r_win else "#334155"
+            l_fg = p["h_col"] if l_win else p["body"]
+            r_fg = p["a_col"] if r_win else p["body"]
             stats_tr += f"""
             <tr>
-                <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 10px; font-size: 13px; font-weight: 800; color: {l_fg}; text-align: center; border-bottom: 1px solid #e2e8f0;">{l_txt}</td>
-                <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 6px; font-size: 12px; font-weight: 700; color: #475569; text-align: center; border-bottom: 1px solid #e2e8f0;">{lbl}</td>
-                <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 10px; font-size: 13px; font-weight: 800; color: {r_fg}; text-align: center; border-bottom: 1px solid #e2e8f0;">{r_txt}</td>
+                <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 10px; font-size: 13px; font-weight: 800; color: {l_fg}; text-align: center; border-bottom: 1px solid {p['bd']};">{l_txt}</td>
+                <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 6px; font-size: 12px; font-weight: 700; color: {p['lbl_fg']}; text-align: center; border-bottom: 1px solid {p['bd']};">{lbl}</td>
+                <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 10px; font-size: 13px; font-weight: 800; color: {r_fg}; text-align: center; border-bottom: 1px solid {p['bd']};">{r_txt}</td>
             </tr>
             """
 
         blocks_html += f"""
         <tr>
-            <td colspan="3" bgcolor="#f1f5f9" style="background-color: #f1f5f9; padding: 8px 16px; font-size: 12px; font-weight: 800; color: #1e3a8a; text-align: left; border-top: 1px solid #cbd5e1; border-bottom: 1px solid #cbd5e1;">
+            <td colspan="3" bgcolor="{p['sub_bg']}" style="background-color: {p['sub_bg']}; padding: 8px 16px; font-size: 12px; font-weight: 800; color: {p['sub_fg']}; text-align: left; border-top: 1px solid {p['bd_strong']}; border-bottom: 1px solid {p['bd_strong']};">
                 📅 {m['date']} &nbsp;|&nbsp; [{m['season']} {m['league']}] &nbsp;{sub_hdr}
             </td>
         </tr>
@@ -223,8 +240,9 @@ def _generate_first_leg_card_html(home_team, away_team, first_leg_info):
         """
 
     sn_txt = first_leg_info.get("season", "-")
+    disc_html = _disclaimer_row_t5(3, theme_mode) if include_disclaimer else ""
     return f"""
-    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; table-layout: fixed; background-color: #ffffff; border: 2px solid #1e293b;">
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; table-layout: fixed; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']};">
         <colgroup>
             <col style="width: 35%;" />
             <col style="width: 30%;" />
@@ -237,16 +255,7 @@ def _generate_first_leg_card_html(home_team, away_team, first_leg_info):
             </td>
         </tr>
         {blocks_html}
-        <tr>
-            <td colspan="3" bgcolor="#f8fafc" style="background-color: #f8fafc; padding: 12px 16px; text-align: left; font-size: 11.5px; color: #475569; border-top: 1px solid #cbd5e1; line-height: 1.75;">
-                <div style="font-weight: 800; color: #0f172a; margin-bottom: 4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
-                • 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>
-                • 본 데이터는 AI 자동화 시스템을 통해 수집·기록되므로 일부 세부 수치에 미세한 오차가 발생할 수 있으나, 전체적인 분석 흐름과 통계 결과에는 큰 영향을 미치지 않습니다.<br>
-                • 제공되는 모든 통계 및 AI 시뮬레이션 지표는 과거 데이터와 해외 배당 흐름을 기반으로 한 순수 참고용 통계 자료입니다.<br>
-                • 스포츠 경기 특성상 돌발 변수(부상, 판정, 기후, 전술 변화 등)가 존재하므로 특정 결과의 적중을 확정하거나 보장하지 않습니다.<br>
-                • 본 자료를 바탕으로 행해진 모든 구매 및 판단에 대한 최종 책임은 이용자 본인에게 귀속되며, 채널 운영자는 일체의 민·형사상 손해배상 책임을 부담하지 않습니다.
-            </td>
-        </tr>
+        {disc_html}
     </table>
     """
 
@@ -269,7 +278,6 @@ def _compute_h2h_pair_bundle(df_stats_h2h, home_team, away_team, target_season="
     if total_n == 0:
         return None
 
-    # 과거 시즌(올 시즌 제외) 경기 수 계산
     if target_season and target_season != "전체" and "시즌" in df_h2h_all.columns:
         past_season_n = int((df_h2h_all["시즌"].astype(str).str.strip() != str(target_season).strip()).sum())
     else:
@@ -282,30 +290,21 @@ def _compute_h2h_pair_bundle(df_stats_h2h, home_team, away_team, target_season="
         if (h_g + a_g) > 2.5:
             ov25_cnt += 1
         if str(r["홈팀"]).strip() == home_team:
-            if h_g > a_g:
-                h_wins += 1
-            elif h_g == a_g:
-                draws += 1
-            else:
-                a_wins += 1
+            if h_g > a_g: h_wins += 1
+            elif h_g == a_g: draws += 1
+            else: a_wins += 1
         else:
-            if a_g > h_g:
-                h_wins += 1
-            elif a_g == h_g:
-                draws += 1
-            else:
-                a_wins += 1
+            if a_g > h_g: h_wins += 1
+            elif a_g == h_g: draws += 1
+            else: a_wins += 1
 
     ex_hw = ex_dr = ex_aw = 0
     for _, r in df_h2h_exact.iterrows():
         h_g = _to_num_val(r.get("전반득점_홈", 0)) + _to_num_val(r.get("후반득점_홈", 0))
         a_g = _to_num_val(r.get("전반득점_원", 0)) + _to_num_val(r.get("후반득점_원", 0))
-        if h_g > a_g:
-            ex_hw += 1
-        elif h_g == a_g:
-            ex_dr += 1
-        else:
-            ex_aw += 1
+        if h_g > a_g: ex_hw += 1
+        elif h_g == a_g: ex_dr += 1
+        else: ex_aw += 1
 
     h_win_pct = round((h_wins / total_n) * 100, 1)
     ov25_pct = round((ov25_cnt / total_n) * 100, 1)
@@ -321,15 +320,11 @@ def _compute_h2h_pair_bundle(df_stats_h2h, home_team, away_team, target_season="
         h_vals, a_vals = [], []
         for _, r in df_h2h_all.iterrows():
             if str(r["홈팀"]).strip() == home_team:
-                if col_h in r:
-                    h_vals.append(_to_num_val(r[col_h]))
-                if col_a in r:
-                    a_vals.append(_to_num_val(r[col_a]))
+                if col_h in r: h_vals.append(_to_num_val(r[col_h]))
+                if col_a in r: a_vals.append(_to_num_val(r[col_a]))
             else:
-                if col_a in r:
-                    h_vals.append(_to_num_val(r[col_a]))
-                if col_h in r:
-                    a_vals.append(_to_num_val(r[col_h]))
+                if col_a in r: h_vals.append(_to_num_val(r[col_a]))
+                if col_h in r: a_vals.append(_to_num_val(r[col_h]))
         return (round(float(np.mean(h_vals)), 2) if h_vals else 0.0), (round(float(np.mean(a_vals)), 2) if a_vals else 0.0)
 
     poss_h, poss_a = get_stat_avg("점유율_홈", "점유율_원")
@@ -350,19 +345,15 @@ def _compute_h2h_pair_bundle(df_stats_h2h, home_team, away_team, target_season="
     h_1h_list, h_2h_list, a_1h_list, a_2h_list = [], [], [], []
     for _, r in df_h2h_all.iterrows():
         if str(r["홈팀"]).strip() == home_team:
-            if "전술_홈" in r and str(r["전술_홈"]).strip():
-                home_tacs.append(str(r["전술_홈"]).strip())
-            if "전술_원" in r and str(r["전술_원"]).strip():
-                away_tacs.append(str(r["전술_원"]).strip())
+            if "전술_홈" in r and str(r["전술_홈"]).strip(): home_tacs.append(str(r["전술_홈"]).strip())
+            if "전술_원" in r and str(r["전술_원"]).strip(): away_tacs.append(str(r["전술_원"]).strip())
             h_1h_list.append(_to_num_val(r.get("전반득점_홈", 0)))
             h_2h_list.append(_to_num_val(r.get("후반득점_홈", 0)))
             a_1h_list.append(_to_num_val(r.get("전반득점_원", 0)))
             a_2h_list.append(_to_num_val(r.get("후반득점_원", 0)))
         else:
-            if "전술_원" in r and str(r["전술_원"]).strip():
-                home_tacs.append(str(r["전술_원"]).strip())
-            if "전술_홈" in r and str(r["전술_홈"]).strip():
-                away_tacs.append(str(r["전술_홈"]).strip())
+            if "전술_원" in r and str(r["전술_원"]).strip(): home_tacs.append(str(r["전술_원"]).strip())
+            if "전술_홈" in r and str(r["전술_홈"]).strip(): away_tacs.append(str(r["전술_홈"]).strip())
             h_1h_list.append(_to_num_val(r.get("전반득점_원", 0)))
             h_2h_list.append(_to_num_val(r.get("후반득점_원", 0)))
             a_1h_list.append(_to_num_val(r.get("전반득점_홈", 0)))
@@ -420,31 +411,52 @@ def _compute_h2h_pair_bundle(df_stats_h2h, home_team, away_team, target_season="
             "평균xG": f"{xg_h} vs {xg_a}"
         }
     }
+# ==================== PART 1 끝 (엔터 1번 후 PART 2 붙여넣기) ====================
+# ==================== PART 2 시작 ====================
 
+def _generate_batch_h2h_html(batch_rows, custom_title=None, theme_mode="dark", include_disclaimer=True):
+    """라운드스캔 전체 경기(또는 단일 경기) H2H 요약표 (다크/라이트 테마 통일)"""
+    is_dark = (theme_mode == "dark")
+    p = {
+        "wrap_bg": "#0b1120" if is_dark else "#ffffff",
+        "wrap_bd": "#334155" if is_dark else "#1e293b",
+        "th_bg": "#1e293b" if is_dark else "#e2e8f0",
+        "th_fg": "#38bdf8" if is_dark else "#1e293b",
+        "row1": "#111827" if is_dark else "#ffffff",
+        "row2": "#172033" if is_dark else "#f8fafc",
+        "bd": "#334155" if is_dark else "#e2e8f0",
+        "bd_strong": "#475569" if is_dark else "#cbd5e1",
+        "txt": "#f8fafc" if is_dark else "#0f172a",
+        "body": "#cbd5e1" if is_dark else "#334155",
+        "sub": "#94a3b8" if is_dark else "#475569",
+        "blue": "#38bdf8" if is_dark else "#1d4ed8",
+        "red": "#fb7185" if is_dark else "#e11d48",
+        "green": "#34d399" if is_dark else "#047857",
+        "gold": "#fbbf24" if is_dark else "#b45309",
+    }
 
-def _generate_batch_h2h_html(batch_rows, custom_title=None):
-    """라운드스캔 전체 경기(또는 단일 경기) H2H 요약표 (단일 테이블 + 면책조항)"""
     title_txt = custom_title or f"이번 라운드 등록 경기 역대 맞대결(H2H) & 올 시즌 1차전 총정리 ({len(batch_rows)}경기)"
     rows_html = ""
     for i, r in enumerate(batch_rows, 1):
-        bg = "#ffffff" if i % 2 == 1 else "#f8fafc"
+        bg = p["row1"] if i % 2 == 1 else p["row2"]
         fl_txt = r.get("올시즌1차전", "기록 없음")
-        fl_fg = "#b45309" if fl_txt != "기록 없음" else "#94a3b8"
+        fl_fg = p["gold"] if fl_txt != "기록 없음" else p["sub"]
         rows_html += f"""
         <tr>
-            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 11.5px; color: #475569; text-align: center; border-bottom: 1px solid #e2e8f0;">{r['리그']}</td>
-            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 7px; font-size: 12.5px; font-weight: 800; color: #0f172a; text-align: left; border-bottom: 1px solid #e2e8f0;">{r['매치업']}</td>
-            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 12px; font-weight: 700; color: #1d4ed8; text-align: center; border-bottom: 1px solid #e2e8f0;">{r['전체전적']}</td>
-            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 11.5px; color: #334155; text-align: center; border-bottom: 1px solid #e2e8f0;">{r['동일홈/원정']}</td>
-            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 11.5px; font-weight: 700; color: {fl_fg}; text-align: center; border-bottom: 1px solid #e2e8f0;">{fl_txt}</td>
-            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 12px; font-weight: 700; color: #0f172a; text-align: center; border-bottom: 1px solid #e2e8f0;">{r['평균득점']}</td>
-            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 12px; font-weight: 800; color: #e11d48; text-align: center; border-bottom: 1px solid #e2e8f0;">{r['2.5오버율']}</td>
-            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 11.5px; color: #047857; font-weight: 700; text-align: center; border-bottom: 1px solid #e2e8f0;">{r['평균xG']}</td>
+            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 11.5px; color: {p['sub']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['리그']}</td>
+            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 7px; font-size: 12.5px; font-weight: 800; color: {p['txt']}; text-align: left; border-bottom: 1px solid {p['bd']};">{r['매치업']}</td>
+            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 12px; font-weight: 700; color: {p['blue']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['전체전적']}</td>
+            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 11.5px; color: {p['body']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['동일홈/원정']}</td>
+            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 11.5px; font-weight: 700; color: {fl_fg}; text-align: center; border-bottom: 1px solid {p['bd']};">{fl_txt}</td>
+            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 12px; font-weight: 700; color: {p['txt']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['평균득점']}</td>
+            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 12px; font-weight: 800; color: {p['red']}; text-align: center; border-bottom: 1px solid {p['bd']};">{r['2.5오버율']}</td>
+            <td bgcolor="{bg}" style="background-color: {bg}; padding: 8px 5px; font-size: 11.5px; color: {p['green']}; font-weight: 700; text-align: center; border-bottom: 1px solid {p['bd']};">{r['평균xG']}</td>
         </tr>
         """
 
+    disc_html = _disclaimer_row_t5(8, theme_mode) if include_disclaimer else ""
     return f"""
-    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; background-color: #ffffff; border: 2px solid #1e293b;">
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 0 auto; border-collapse: collapse; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']};">
         <tr>
             <td colspan="8" bgcolor="#0f172a" style="background-color: #0f172a; padding: 16px 20px; text-align: left;">
                 <div style="font-size: 11.5px; color: #fbbf24; font-weight: 800; margin-bottom: 4px;">⚔️ HEAD-TO-HEAD &amp; 1ST LEG SUMMARY</div>
@@ -452,31 +464,22 @@ def _generate_batch_h2h_html(batch_rows, custom_title=None):
             </td>
         </tr>
         <tr>
-            <th bgcolor="#e2e8f0" style="background-color: #e2e8f0; padding: 8px 5px; font-size: 11.5px; color: #1e293b; text-align: center; border-bottom: 1px solid #cbd5e1;">리그</th>
-            <th bgcolor="#e2e8f0" style="background-color: #e2e8f0; padding: 8px 7px; font-size: 11.5px; color: #1e293b; text-align: left; border-bottom: 1px solid #cbd5e1;">매치업 (홈 vs 원정)</th>
-            <th bgcolor="#e2e8f0" style="background-color: #e2e8f0; padding: 8px 5px; font-size: 11.5px; color: #1e293b; text-align: center; border-bottom: 1px solid #cbd5e1;">전체 전적</th>
-            <th bgcolor="#e2e8f0" style="background-color: #e2e8f0; padding: 8px 5px; font-size: 11.5px; color: #1e293b; text-align: center; border-bottom: 1px solid #cbd5e1;">동일 홈/원정</th>
-            <th bgcolor="#e2e8f0" style="background-color: #e2e8f0; padding: 8px 5px; font-size: 11.5px; color: #1e293b; text-align: center; border-bottom: 1px solid #cbd5e1;">올 시즌 1차전</th>
-            <th bgcolor="#e2e8f0" style="background-color: #e2e8f0; padding: 8px 5px; font-size: 11.5px; color: #1e293b; text-align: center; border-bottom: 1px solid #cbd5e1;">평균득점</th>
-            <th bgcolor="#e2e8f0" style="background-color: #e2e8f0; padding: 8px 5px; font-size: 11.5px; color: #1e293b; text-align: center; border-bottom: 1px solid #cbd5e1;">2.5 오버</th>
-            <th bgcolor="#e2e8f0" style="background-color: #e2e8f0; padding: 8px 5px; font-size: 11.5px; color: #1e293b; text-align: center; border-bottom: 1px solid #cbd5e1;">평균 xG</th>
+            <th bgcolor="{p['th_bg']}" style="background-color: {p['th_bg']}; padding: 8px 5px; font-size: 11.5px; color: {p['th_fg']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">리그</th>
+            <th bgcolor="{p['th_bg']}" style="background-color: {p['th_bg']}; padding: 8px 7px; font-size: 11.5px; color: {p['th_fg']}; text-align: left; border-bottom: 1px solid {p['bd_strong']};">매치업 (홈 vs 원정)</th>
+            <th bgcolor="{p['th_bg']}" style="background-color: {p['th_bg']}; padding: 8px 5px; font-size: 11.5px; color: {p['th_fg']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">전체 전적</th>
+            <th bgcolor="{p['th_bg']}" style="background-color: {p['th_bg']}; padding: 8px 5px; font-size: 11.5px; color: {p['th_fg']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">동일 홈/원정</th>
+            <th bgcolor="{p['th_bg']}" style="background-color: {p['th_bg']}; padding: 8px 5px; font-size: 11.5px; color: {p['th_fg']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">올 시즌 1차전</th>
+            <th bgcolor="{p['th_bg']}" style="background-color: {p['th_bg']}; padding: 8px 5px; font-size: 11.5px; color: {p['th_fg']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">평균득점</th>
+            <th bgcolor="{p['th_bg']}" style="background-color: {p['th_bg']}; padding: 8px 5px; font-size: 11.5px; color: {p['th_fg']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">2.5 오버</th>
+            <th bgcolor="{p['th_bg']}" style="background-color: {p['th_bg']}; padding: 8px 5px; font-size: 11.5px; color: {p['th_fg']}; text-align: center; border-bottom: 1px solid {p['bd_strong']};">평균 xG</th>
         </tr>
         {rows_html}
-        <tr>
-            <td colspan="8" bgcolor="#f8fafc" style="background-color: #f8fafc; padding: 12px 16px; text-align: left; font-size: 11.5px; color: #475569; border-top: 1px solid #cbd5e1; line-height: 1.75;">
-                <div style="font-weight: 800; color: #0f172a; margin-bottom: 4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
-                • 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>
-                • 본 데이터는 AI 자동화 시스템을 통해 수집·기록되므로 일부 세부 수치에 미세한 오차가 발생할 수 있으나, 전체적인 분석 흐름과 통계 결과에는 큰 영향을 미치지 않습니다.<br>
-                • 제공되는 모든 통계 및 AI 시뮬레이션 지표는 과거 데이터와 해외 배당 흐름을 기반으로 한 순수 참고용 통계 자료입니다.<br>
-                • 스포츠 경기 특성상 돌발 변수(부상, 판정, 기후, 전술 변화 등)가 존재하므로 특정 결과의 적중을 확정하거나 보장하지 않습니다.<br>
-                • 본 자료를 바탕으로 행해진 모든 구매 및 판단에 대한 최종 책임은 이용자 본인에게 귀속되며, 채널 운영자는 일체의 민·형사상 손해배상 책임을 부담하지 않습니다.
-            </td>
-        </tr>
+        {disc_html}
     </table>
     """
 
 
-def _render_flexible_h2h_copy_block(bundle, key_prefix, league_label="-"):
+def _render_flexible_h2h_copy_block(bundle, key_prefix, league_label="-", theme_mode="dark", include_disclaimer=True):
     """
     경기별 / 수동 공용:
     1) 전체 통합 복사 (역대 H2H + 올 시즌 1차전)
@@ -508,13 +511,23 @@ def _render_flexible_h2h_copy_block(bundle, key_prefix, league_label="-"):
 
     pair_sum_html = _generate_batch_h2h_html(
         [bundle["flat"]],
-        custom_title=f"[{league_label}] {bundle['home']} vs {bundle['away']} 역대 맞대결(H2H) 핵심 요약"
+        custom_title=f"[{league_label}] {bundle['home']} vs {bundle['away']} 역대 맞대결(H2H) 핵심 요약",
+        theme_mode=theme_mode,
+        include_disclaimer=False,
     )
     ind_html = generate_naver_match_infographic(
         bundle["home"], bundle["away"], bundle["gauge_stats"], bundle["df_goals"],
-        h2h_all_str=bundle["h2h_all_text"], h2h_exact_str=bundle["h2h_exact_text"]
+        h2h_all_str=bundle["h2h_all_text"], h2h_exact_str=bundle["h2h_exact_text"],
+        theme_mode=theme_mode,
+        include_disclaimer=False,
     )
-    fl_html = _generate_first_leg_card_html(bundle["home"], bundle["away"], bundle["first_leg"]) if has_fl else ""
+    fl_html = _generate_first_leg_card_html(
+        bundle["home"], bundle["away"], bundle["first_leg"],
+        theme_mode=theme_mode,
+        include_disclaimer=False,
+    ) if has_fl else ""
+
+    disc_tail = ("\n" + build_disclaimer_table(theme_mode)) if include_disclaimer else ""
 
     if sel_mode.startswith("📦"):
         final_html = (
@@ -522,26 +535,58 @@ def _render_flexible_h2h_copy_block(bundle, key_prefix, league_label="-"):
             + "\n<br>\n"
             + _strip_disclaimer_tr(ind_html)
             + ("\n<br>\n" + _strip_disclaimer_tr(fl_html) if fl_html else "")
-            + "\n"
-            + _standalone_disclaimer_html()
+            + disc_tail
         )
-        render_clipboard_component(final_html, f"{key_prefix}_all", height=1180 if fl_html else 860)
+        render_clipboard_component(
+            final_html,
+            f"{key_prefix}_all_{theme_mode}_{int(include_disclaimer)}",
+            height=1180 if fl_html else 860,
+            include_disclaimer=include_disclaimer,
+            theme_mode=theme_mode,
+        )
     elif sel_mode.startswith("🔄"):
-        render_clipboard_component(fl_html, f"{key_prefix}_fl", height=540 + max(0, len(bundle["first_leg"]["matches"]) - 1) * 320)
+        final_fl_html = fl_html + disc_tail
+        render_clipboard_component(
+            final_fl_html,
+            f"{key_prefix}_fl_{theme_mode}_{int(include_disclaimer)}",
+            height=540 + max(0, len(bundle["first_leg"]["matches"]) - 1) * 320,
+            include_disclaimer=include_disclaimer,
+            theme_mode=theme_mode,
+        )
     else:
         h2h_only_html = (
             _strip_disclaimer_tr(pair_sum_html)
             + "\n<br>\n"
             + _strip_disclaimer_tr(ind_html)
-            + "\n"
-            + _standalone_disclaimer_html()
+            + disc_tail
         )
-        render_clipboard_component(h2h_only_html, f"{key_prefix}_h2h", height=860)
+        render_clipboard_component(
+            h2h_only_html,
+            f"{key_prefix}_h2h_{theme_mode}_{int(include_disclaimer)}",
+            height=860,
+            include_disclaimer=include_disclaimer,
+            theme_mode=theme_mode,
+        )
 
 
 def render_tab5(spreadsheet_id):
     st.subheader("⚔️ 홈팀 vs 원정팀 역대 맞대결(H2H) & 올 시즌 1차전 종합 분석")
-    st.caption("역대 맞대결 평균 지표와 함께, 올 시즌 전반기 1차전(홈/원정 반대) 상세 기록을 따로 떼어 확인하거나 한 번에 통합 복사할 수 있습니다.")
+    st.caption("역대 맞대결 평균 지표와 함께, 올 시즌 전반기 1차전(홈/원정 반대) 상세 기록을 다크/라이트 테마로 통일해 복사할 수 있습니다.")
+
+    c_opt1, c_opt2 = st.columns([1.4, 1.6])
+    t5_theme_choice = c_opt1.radio(
+        "🎨 카드 테마",
+        ["🌙 프리미엄 다크", "☀️ 클린 라이트"],
+        index=0,
+        horizontal=True,
+        key="t5_theme_mode",
+    )
+    t5_theme = "dark" if "다크" in t5_theme_choice else "light"
+    t5_inc_disc = c_opt2.checkbox(
+        "⚖️ 하단 면책 조항 포함 (다른 카드와 함께 붙여넣을 때는 해제 추천)",
+        value=False,
+        key="t5_include_disclaimer",
+    )
 
     stats_sheet_name = "경기내용"
     df_stats_h2h = load_sheet_data(stats_sheet_name, spreadsheet_id)
@@ -556,7 +601,7 @@ def render_tab5(spreadsheet_id):
     # 📡 라운드스캔 경기별 역대 맞대결(H2H) & 1차전 한눈에 보기 (기본 접힘)
     # =========================================================
     with st.expander("📡 [라운드스캔 연동] 등록된 경기별 역대 맞대결(H2H) & 올 시즌 1차전 통합 복사", expanded=False):
-        st.caption("라운드스캔에 입력된 시즌(미입력 시 최신 시즌 자동 적용)을 기준으로 올 시즌 1차전(홈/원정 반대)까지 함께 추출합니다. 경기별 접이식에서 통합·역대만·1차전만 선택 복사할 수 있습니다.")
+        st.caption("라운드스캔에 입력된 시즌(미입력 시 최신 시즌 자동 적용)을 기준으로 올 시즌 1차전(홈/원정 반대)까지 함께 추출합니다.")
         if st.button("🚀 라운드스캔 전체 경기 H2H & 올 시즌 1차전 일괄 불러오기", type="primary", use_container_width=True, key="btn_t5_batch_h2h"):
             df_rs = load_sheet_data("라운드스캔", spreadsheet_id)
             if df_rs is None or df_rs.empty or "홈팀" not in df_rs.columns:
@@ -605,8 +650,14 @@ def render_tab5(spreadsheet_id):
                 st.dataframe(df_b_disp, use_container_width=True, hide_index=True)
 
                 st.markdown("##### 📋 [전체 일괄 복사] 이번 라운드 역대 맞대결(H2H) & 1차전 요약표")
-                batch_html = _generate_batch_h2h_html(flat_rows)
-                render_clipboard_component(batch_html, f"t5_batch_clip_{len(flat_rows)}", height=min(900, 260 + len(flat_rows) * 44))
+                batch_html = _generate_batch_h2h_html(flat_rows, theme_mode=t5_theme, include_disclaimer=t5_inc_disc)
+                render_clipboard_component(
+                    batch_html,
+                    f"t5_batch_clip_{len(flat_rows)}_{t5_theme}_{int(t5_inc_disc)}",
+                    height=min(900, 260 + len(flat_rows) * 44),
+                    include_disclaimer=t5_inc_disc,
+                    theme_mode=t5_theme,
+                )
 
                 valid_items = [x for x in batch_list if not x.get("empty")]
                 if valid_items:
@@ -614,7 +665,10 @@ def render_tab5(spreadsheet_id):
                     for idx_b, b in enumerate(valid_items):
                         fl_tag = f"1차전 {b['flat']['올시즌1차전']}" if b["first_leg"]["matches"] else "1차전 없음"
                         with st.expander(f"⚔️ [{b['league']}] {b['home']} vs {b['away']} — {b['flat']['전체전적']} · {fl_tag}", expanded=False):
-                            _render_flexible_h2h_copy_block(b, f"t5_b_{idx_b}_{b['home']}_{b['away']}", league_label=b["league"])
+                            _render_flexible_h2h_copy_block(
+                                b, f"t5_b_{idx_b}_{b['home']}_{b['away']}",
+                                league_label=b["league"], theme_mode=t5_theme, include_disclaimer=t5_inc_disc
+                            )
 
     st.markdown("---")
 
@@ -654,7 +708,6 @@ def render_tab5(spreadsheet_id):
                 f"🔄 **{sel_season_h2h} 시즌 1차전(홈/원정 반대):** {bundle['first_leg']['summary']}"
             )
 
-            # 올 시즌 1차전 상세 요약표 (기록이 있을 때 바로 표시)
             if bundle["first_leg"]["matches"]:
                 st.markdown(f"#### 🔄 {sel_season_h2h} 시즌 1차전 (홈/원정 반대) 상세 기록")
                 fl_rows = []
@@ -694,14 +747,18 @@ def render_tab5(spreadsheet_id):
 
             with st.expander("📊 / 📋 네이버 블로그/카페용 맞대결 & 올 시즌 1차전 인포그래픽 복사 (추천 ⭐)", expanded=True):
                 st.caption("원하는 구성(전체 통합 / 역대 H2H만 / 올 시즌 1차전만)을 선택한 뒤 초록색 복사 버튼을 누르세요!")
-                _render_flexible_h2h_copy_block(bundle, f"t5_manual_{sel_home_h2h}_{sel_away_h2h}", league_label=sel_season_h2h)
+                _render_flexible_h2h_copy_block(
+                    bundle, f"t5_manual_{sel_home_h2h}_{sel_away_h2h}",
+                    league_label=sel_season_h2h, theme_mode=t5_theme, include_disclaimer=t5_inc_disc
+                )
 
             st.markdown("---")
             st.markdown("### 📋 역대 맞대결 전체 경기 세부 내역")
-            pref_h2h_cols = ["시즌", "리그명", "경기날짜", "홈팀", "원정팀", "전반득점_홈", "후반득점_홈", "전반득점_원", "후반득점_원", "전술_홈", "전술_원", "점유율_홈", "점유율_원", "슈팅_홈", "슈팅_원", "유효슈팅_홈", "유효슈팅_원", "xG_홈", "xG_원"]
+            pref_h2h_cols = ["시즌", "리그명", "경기날짜", "날짜", "홈팀", "원정팀", "전반득점_홈", "후반득점_홈", "전반득점_원", "후반득점_원", "전술_홈", "전술_원", "점유율_홈", "점유율_원", "슈팅_홈", "슈팅_원", "유효슈팅_홈", "유효슈팅_원", "xG_홈", "xG_원"]
             show_h2h_cols = [c for c in pref_h2h_cols if c in bundle["df_raw"].columns]
             st.dataframe(bundle["df_raw"][show_h2h_cols] if show_h2h_cols else bundle["df_raw"], use_container_width=True, hide_index=True)
         else:
             st.info(f"💡 [{sel_home_h2h}]와 [{sel_away_h2h}] 간의 과거 맞대결 경기 데이터가 아직 10번 시트에 없습니다.")
     else:
         st.info("💡 10번 '경기내용' 탭에 데이터가 없습니다.")
+# ==================== PART 2 끝 ====================
