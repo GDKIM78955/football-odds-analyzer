@@ -9,36 +9,50 @@ def _lcm(a, b):
     return abs(a * b) // math.gcd(a, b)
 
 
-def _disclaimer_tr(colspan):
+def _disclaimer_tr(colspan, theme_mode="light"):
     """단일 테이블 맨 하단에 일체형으로 붙는 합법 안내 및 법적 면책 조항 행"""
+    is_dark = (theme_mode == "dark")
+    bg = "#0f172a" if is_dark else "#f8fafc"
+    bd = "#334155" if is_dark else "#cbd5e1"
+    title_fg = "#fbbf24" if is_dark else "#0f172a"
+    body_fg = "#94a3b8" if is_dark else "#475569"
     return f"""
         <tr>
-            <td colspan="{colspan}" bgcolor="#f8fafc" style="background-color: #f8fafc; padding: 12px 16px; border: 1px solid #cbd5e1; font-size: 11.5px; color: #475569; line-height: 1.75; text-align: left;">
-                <div style="font-weight: 800; color: #0f172a; margin-bottom: 4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
-                • 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>
-                • 제공되는 모든 통계 및 AI 시뮬레이션 지표는 과거 데이터와 해외 배당 흐름을 기반으로 한 순수 참고용 통계 자료입니다.<br>
-                • 스포츠 경기 특성상 돌발 변수(부상, 판정, 기후, 전술 변화 등)가 존재하므로 특정 결과의 적중을 확정하거나 보장하지 않습니다.<br>
-                • 본 자료를 바탕으로 행해진 모든 구매 및 판단에 대한 최종 책임은 이용자 본인에게 귀속되며, 채널 운영자는 일체의 민·형사상 손해배상 책임을 부담하지 않습니다.
+            <td colspan="{colspan}" bgcolor="{bg}" style="background-color: {bg}; padding: 12px 16px; border: 1px solid {bd}; font-size: 11.5px; color: {body_fg}; line-height: 1.75; text-align: left;">
+                <div style="font-weight: 800; color: {title_fg}; margin-bottom: 4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
+• 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>
+• 본 데이터는 AI 자동화 시스템을 통해 수집·기록되므로 일부 세부 수치에 미세한 오차가 발생할 수 있으나, 전체적인 분석 흐름과 통계 결과에는 큰 영향을 미치지 않습니다.<br>
+• 제공되는 모든 통계 및 AI 시뮬레이션 지표는 과거 데이터와 해외 배당 흐름을 기반으로 한 순수 참고용 통계 자료입니다.<br>
+• 스포츠 경기 특성상 돌발 변수(부상, 판정, 기후, 전술 변화 등)가 존재하므로 특정 결과의 적중을 확정하거나 보장하지 않습니다.<br>
+• 본 자료를 바탕으로 행해진 모든 구매 및 판단에 대한 최종 책임은 이용자 본인에게 귀속되며, 채널 운영자는 일체의 민·형사상 손해배상 책임을 부담하지 않습니다.
             </td>
         </tr>
     """
 
 
-DEFAULT_DISCLAIMER_HTML = f"""
-<table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 10px auto 0 auto; border-collapse: collapse; border: 1px solid #cbd5e1; background-color: #f8fafc;">
-    {_disclaimer_tr(1)}
+def build_disclaimer_table(theme_mode="dark"):
+    is_dark = (theme_mode == "dark")
+    bg = "#0f172a" if is_dark else "#f8fafc"
+    bd = "#334155" if is_dark else "#cbd5e1"
+    return f"""
+<table width="100%" cellpadding="0" cellspacing="0" style="font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; width: 100%; max-width: 820px; margin: 10px auto 0 auto; border-collapse: collapse; border: 1px solid {bd}; background-color: {bg};">
+    {_disclaimer_tr(1, theme_mode=theme_mode)}
 </table>
 """
 
 
+DEFAULT_DISCLAIMER_HTML = build_disclaimer_table("light")
+
+
 # =========================================================
-# 🌟 네이버 블로그 원클릭 복사 렌더러 컴포넌트 (전 탭 면책 조항 자동 부착)
+# 🌟 네이버 블로그/카페 원클릭 복사 렌더러 컴포넌트 (면책 조항 ON/OFF 선택 지원)
 # =========================================================
-def render_clipboard_component(html_content, component_id, height=520):
-    if "이용 안내 및 법적 면책 조항" not in str(html_content):
-        html_content = f"{html_content}\n{DEFAULT_DISCLAIMER_HTML}"
+def render_clipboard_component(html_content, component_id, height=520, include_disclaimer=True, theme_mode="light"):
+    if include_disclaimer and ("이용 안내 및 법적 면책 조항" not in str(html_content)):
+        html_content = f"{html_content}\n{build_disclaimer_table(theme_mode)}"
 
     escaped_html = json.dumps(html_content)
+    preview_bg = "#020617" if theme_mode == "dark" else "#ffffff"
     wrapper_html = f"""
     <!DOCTYPE html>
     <html>
@@ -68,8 +82,8 @@ def render_clipboard_component(html_content, component_id, height=520):
                 background-color: #02b150;
             }}
             .preview-box {{
-                background-color: #ffffff;
-                border: 1px solid #e2e8f0;
+                background-color: {preview_bg};
+                border: 1px solid #334155;
                 border-radius: 8px;
                 padding: 12px;
                 overflow-x: auto;
@@ -78,7 +92,7 @@ def render_clipboard_component(html_content, component_id, height=520):
     </head>
     <body>
         <button class="copy-btn" onclick="copyHtmlToClipboard()">
-            📋 [네이버 블로그/카페 서식 원클릭 복사하기] (클릭 후 블로그에 Ctrl+V)
+            📋 [네이버 블로그/카페 서식 원클릭 복사하기] (클릭 후 Ctrl+V)
         </button>
         <div class="preview-box">
             {html_content}
@@ -92,7 +106,7 @@ def render_clipboard_component(html_content, component_id, height=520):
                 const data = [new ClipboardItem({{ 'text/html': blobHtml, 'text/plain': blobText }})];
 
                 navigator.clipboard.write(data).then(() => {{
-                    alert('🎉 네이버 블로그/카페용 서식이 복사되었습니다! 블로그 글쓰기 창에서 [Ctrl + V]를 누르세요.');
+                    alert('🎉 네이버 블로그/카페용 서식이 복사되었습니다! 글쓰기 창에서 [Ctrl + V]를 누르세요.');
                 }}).catch(err => {{
                     alert('복사 권한이 제한되었습니다. 아래 미리보기 영역을 직접 드래그(Ctrl+C)해주세요.');
                 }});
@@ -109,7 +123,7 @@ def render_clipboard_component(html_content, component_id, height=520):
 # =========================================================
 def generate_naver_odds_with_handicap_infographic(
     b_odds, overseas_name, o_odds, league_name="", home_team="", away_team="",
-    match_stats=None, hc_stats_list=None, ou_stats=None
+    match_stats=None, hc_stats_list=None, ou_stats=None, include_disclaimer=True
 ):
     b_h, b_d, b_a = b_odds
     o_h, o_d, o_a = o_odds
@@ -213,13 +227,14 @@ def generate_naver_odds_with_handicap_infographic(
         </tr>
         """
 
+    disc_html = _disclaimer_tr(6, "light") if include_disclaimer else ""
     html += f"""
         <tr>
             <td colspan="6" bgcolor="#f1f5f9" style="padding: 10px; border-top: 1px solid #cbd5e1; font-size: 12px; color: #334155; text-align: center;">
                 💰 환급률: <b>배트맨 {round(b_payout, 2)}%</b> / <b>{overseas_name} {round(o_payout, 2)}%</b>
             </td>
         </tr>
-        {_disclaimer_tr(6)}
+        {disc_html}
     </table>
     """
     return html
@@ -228,7 +243,7 @@ def generate_naver_odds_with_handicap_infographic(
 # =========================================================
 # 📊 카드 2: 배당 편차 및 단순 배당 비교 인포그래픽 — 12열 단일 테이블
 # =========================================================
-def generate_naver_odds_infographic(b_odds, overseas_name, o_odds, league_name="", home_team="", away_team=""):
+def generate_naver_odds_infographic(b_odds, overseas_name, o_odds, league_name="", home_team="", away_team="", include_disclaimer=True):
     b_h, b_d, b_a = b_odds
     o_h, o_d, o_a = o_odds
 
@@ -264,6 +279,7 @@ def generate_naver_odds_infographic(b_odds, overseas_name, o_odds, league_name="
 
     h_col_name = f"홈 ({home_team})" if home_team else "홈 승 (Home)"
     a_col_name = f"원정 ({away_team})" if away_team else "원정승 (Away)"
+    disc_html = _disclaimer_tr(12, "light") if include_disclaimer else ""
 
     html = f"""
     <table align="center" width="100%" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 640px; margin: 0 auto; font-family: 'Malgun Gothic', '맑은 고딕', AppleSDGothicNeo-Regular, sans-serif; background-color: #ffffff; border: 2px solid #1e293b; border-collapse: collapse; color: #0f172a; text-align: center;">
@@ -323,7 +339,7 @@ def generate_naver_odds_infographic(b_odds, overseas_name, o_odds, league_name="
                 💰 환급률: <b>배트맨 {round(b_payout, 2)}%</b> / <b>{overseas_name} {round(o_payout, 2)}%</b> &nbsp;|&nbsp; ⚡ 오차 허용: <b>±0.03</b>
             </td>
         </tr>
-        {_disclaimer_tr(12)}
+        {disc_html}
     </table>
     """
     return html
@@ -332,7 +348,7 @@ def generate_naver_odds_infographic(b_odds, overseas_name, o_odds, league_name="
 # =========================================================
 # 📋 단일 팀 시즌 평균 리포트 도표 생성 함수 (4번 탭용) — 단일 테이블
 # =========================================================
-def generate_naver_team_stats_infographic(team_name, season, league, match_count_info, df_summary, tac_df, df_goals):
+def generate_naver_team_stats_infographic(team_name, season, league, match_count_info, df_summary, tac_df, df_goals, include_disclaimer=True):
     n_sum = len(df_summary.columns) if (df_summary is not None and not df_summary.empty) else 1
     total_cols = _lcm(n_sum, 4)
 
@@ -418,17 +434,43 @@ def generate_naver_team_stats_infographic(team_name, season, league, match_count
         except Exception:
             pass
 
+    disc_html = _disclaimer_tr(total_cols, "light") if include_disclaimer else ""
     html += f"""
-        {_disclaimer_tr(total_cols)}
+        {disc_html}
     </table>
     """
     return html
 
 
 # =========================================================
-# ⚔️ 맞대결 인포그래픽 도표 생성 함수 (5번 탭용) — 단일 테이블
+# ⚔️ 맞대결 인포그래픽 도표 생성 함수 (5번 탭용) — 다크/라이트 테마 통일 지원
 # =========================================================
-def generate_naver_match_infographic(home_team, away_team, stats_data, goal_df=None, h2h_all_str="", h2h_exact_str=""):
+def generate_naver_match_infographic(
+    home_team, away_team, stats_data, goal_df=None, h2h_all_str="", h2h_exact_str="",
+    theme_mode="dark", include_disclaimer=True
+):
+    is_dark = (theme_mode == "dark")
+    p = {
+        "wrap_bg": "#0b1120" if is_dark else "#ffffff",
+        "wrap_bd": "#334155" if is_dark else "#1e293b",
+        "hdr_bg": "#0f172a" if is_dark else "#ffffff",
+        "sec_bg": "#1e293b" if is_dark else "#f1f5f9",
+        "sec_fg": "#38bdf8" if is_dark else "#1e293b",
+        "th_bg": "#0f172a" if is_dark else "#f8fafc",
+        "th_fg": "#cbd5e1" if is_dark else "#334155",
+        "row1": "#111827" if is_dark else "#ffffff",
+        "row2": "#172033" if is_dark else "#f8fafc",
+        "bd": "#334155" if is_dark else "#e2e8f0",
+        "bd_strong": "#475569" if is_dark else "#cbd5e1",
+        "txt": "#f8fafc" if is_dark else "#0f172a",
+        "body": "#cbd5e1" if is_dark else "#334155",
+        "sub": "#94a3b8" if is_dark else "#475569",
+        "h_col": "#38bdf8" if is_dark else "#dc2626",
+        "a_col": "#fb7185" if is_dark else "#2563eb",
+        "h_win_bg": "#0c2d48" if is_dark else "#fee2e2",
+        "a_win_bg": "#3b1224" if is_dark else "#dbeafe",
+    }
+
     sub1_cols, sub2_cols = [], []
     if goal_df is not None and not goal_df.empty:
         sub1_cols = [c for c in ["구분", "전반 총득점", "후반 총득점", "총점", "후반 득점비율"] if c in goal_df.columns]
@@ -439,50 +481,49 @@ def generate_naver_match_infographic(home_team, away_team, stats_data, goal_df=N
         total_cols = _lcm(total_cols, len(sub1_cols))
     if sub2_cols:
         total_cols = _lcm(total_cols, len(sub2_cols))
-
     cs_3 = total_cols // 3
 
     html = f"""
-    <table align="center" width="100%" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 660px; margin: 0 auto; font-family: 'Malgun Gothic', '맑은 고딕', AppleSDGothicNeo-Regular, sans-serif; background-color: #ffffff; border: 2px solid #1e293b; border-collapse: collapse; color: #1e293b; text-align: center;">
+    <table align="center" width="100%" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 820px; margin: 0 auto; font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; background-color: {p['wrap_bg']}; border: 2px solid {p['wrap_bd']}; border-collapse: collapse; color: {p['txt']}; text-align: center;">
         <tr>
-            <td colspan="{total_cols}" bgcolor="#ffffff" style="padding: 18px 16px 14px 16px; border-bottom: 2px solid #0f172a; text-align: center;">
-                <div style="font-size: 11px; font-weight: bold; color: #2563eb; letter-spacing: 1px;">HEAD TO HEAD STATS</div>
-                <div style="font-size: 19px; font-weight: bold; color: #0f172a; margin-top: 4px;">
-                    <span style="color: #dc2626;">{home_team}</span> <span style="font-size: 14px; color: #64748b;">VS</span> <span style="color: #2563eb;">{away_team}</span>
+            <td colspan="{total_cols}" bgcolor="{p['hdr_bg']}" style="background-color: {p['hdr_bg']}; padding: 18px 16px 14px 16px; border-bottom: 2px solid {p['bd_strong']}; text-align: center;">
+                <div style="font-size: 11.5px; font-weight: 800; color: {'#fbbf24' if is_dark else '#2563eb'}; letter-spacing: 1px;">HEAD TO HEAD STATS</div>
+                <div style="font-size: 20px; font-weight: 900; color: {p['txt']}; margin-top: 4px;">
+                    <span style="color: {p['h_col']};">{home_team}</span> <span style="font-size: 14px; color: {p['sub']};">VS</span> <span style="color: {p['a_col']};">{away_team}</span>
                 </div>
-                <div style="font-size: 12px; color: #475569; margin-top: 6px; line-height: 1.6;">
+                <div style="font-size: 12px; color: {p['body']}; margin-top: 6px; line-height: 1.6;">
                     🏆 <b>역대 전체 전적</b>: {h2h_all_str}<br>
                     🏠 <b>홈/원정 동일 매치업</b>: {h2h_exact_str}
                 </div>
             </td>
         </tr>
         <tr>
-            <td colspan="{total_cols}" bgcolor="#f1f5f9" style="padding: 9px 14px; border-bottom: 1px solid #cbd5e1; font-size: 13px; font-weight: bold; color: #1e293b; text-align: left;">
+            <td colspan="{total_cols}" bgcolor="{p['sec_bg']}" style="background-color: {p['sec_bg']}; padding: 9px 14px; border-bottom: 1px solid {p['bd_strong']}; font-size: 13px; font-weight: 800; color: {p['sec_fg']}; text-align: left;">
                 ⚔️ 양 팀 맞대결 세부 지표 비교 (우세팀 하이라이트)
             </td>
         </tr>
         <tr>
-            <th colspan="{cs_3}" bgcolor="#f8fafc" style="padding: 8px; border: 1px solid #cbd5e1; color: #dc2626; font-size: 13px;">🔴 {home_team}</th>
-            <th colspan="{cs_3}" bgcolor="#f8fafc" style="padding: 8px; border: 1px solid #cbd5e1; color: #475569; font-size: 13px;">비교 항목</th>
-            <th colspan="{cs_3}" bgcolor="#f8fafc" style="padding: 8px; border: 1px solid #cbd5e1; color: #2563eb; font-size: 13px;">🔵 {away_team}</th>
+            <th colspan="{cs_3}" bgcolor="{p['th_bg']}" style="background-color: {p['th_bg']}; padding: 8px; border: 1px solid {p['bd']}; color: {p['h_col']}; font-size: 13px;">🔵 {home_team}</th>
+            <th colspan="{cs_3}" bgcolor="{p['th_bg']}" style="background-color: {p['th_bg']}; padding: 8px; border: 1px solid {p['bd']}; color: {p['th_fg']}; font-size: 13px;">비교 항목</th>
+            <th colspan="{cs_3}" bgcolor="{p['th_bg']}" style="background-color: {p['th_bg']}; padding: 8px; border: 1px solid {p['bd']}; color: {p['a_col']}; font-size: 13px;">🔴 {away_team}</th>
         </tr>
     """
     for label, (val_h, val_a) in stats_data.items():
         if val_h > val_a:
-            h_bg, h_style, h_disp = "#fee2e2", "font-weight: bold; color: #dc2626;", f"🔥 {val_h}"
-            a_bg, a_style, a_disp = "#ffffff", "color: #64748b;", f"{val_a}"
+            h_bg, h_style, h_disp = p["h_win_bg"], f"font-weight: 800; color: {p['h_col']};", f"🔥 {val_h}"
+            a_bg, a_style, a_disp = p["row1"], f"color: {p['sub']};", f"{val_a}"
         elif val_a > val_h:
-            h_bg, h_style, h_disp = "#ffffff", "color: #64748b;", f"{val_h}"
-            a_bg, a_style, a_disp = "#dbeafe", "font-weight: bold; color: #2563eb;", f"🔥 {val_a}"
+            h_bg, h_style, h_disp = p["row1"], f"color: {p['sub']};", f"{val_h}"
+            a_bg, a_style, a_disp = p["a_win_bg"], f"font-weight: 800; color: {p['a_col']};", f"🔥 {val_a}"
         else:
-            h_bg, h_style, h_disp = "#ffffff", "color: #334155;", f"{val_h}"
-            a_bg, a_style, a_disp = "#ffffff", "color: #334155;", f"{val_a}"
+            h_bg, h_style, h_disp = p["row1"], f"color: {p['body']};", f"{val_h}"
+            a_bg, a_style, a_disp = p["row1"], f"color: {p['body']};", f"{val_a}"
 
         html += f"""
         <tr>
-            <td colspan="{cs_3}" bgcolor="{h_bg}" style="background-color: {h_bg}; padding: 7px; border: 1px solid #e2e8f0; font-size: 13px; {h_style}">{h_disp}</td>
-            <td colspan="{cs_3}" bgcolor="#f8fafc" style="background-color: #f8fafc; padding: 7px; border: 1px solid #e2e8f0; font-size: 13px; font-weight: bold; color: #334155;">{label}</td>
-            <td colspan="{cs_3}" bgcolor="{a_bg}" style="background-color: {a_bg}; padding: 7px; border: 1px solid #e2e8f0; font-size: 13px; {a_style}">{a_disp}</td>
+            <td colspan="{cs_3}" bgcolor="{h_bg}" style="background-color: {h_bg}; padding: 7px; border: 1px solid {p['bd']}; font-size: 13px; {h_style}">{h_disp}</td>
+            <td colspan="{cs_3}" bgcolor="{p['row2']}" style="background-color: {p['row2']}; padding: 7px; border: 1px solid {p['bd']}; font-size: 13px; font-weight: 700; color: {p['txt']};">{label}</td>
+            <td colspan="{cs_3}" bgcolor="{a_bg}" style="background-color: {a_bg}; padding: 7px; border: 1px solid {p['bd']}; font-size: 13px; {a_style}">{a_disp}</td>
         </tr>
         """
 
@@ -492,44 +533,47 @@ def generate_naver_match_infographic(home_team, away_team, stats_data, goal_df=N
                 cs_1 = total_cols // len(sub1_cols)
                 html += f"""
         <tr>
-            <td colspan="{total_cols}" bgcolor="#f1f5f9" style="padding: 9px 14px; border-top: 1px solid #cbd5e1; border-bottom: 1px solid #cbd5e1; font-size: 13px; font-weight: bold; color: #0f172a; text-align: left;">
+            <td colspan="{total_cols}" bgcolor="{p['sec_bg']}" style="background-color: {p['sec_bg']}; padding: 9px 14px; border-top: 1px solid {p['bd_strong']}; border-bottom: 1px solid {p['bd_strong']}; font-size: 13px; font-weight: 800; color: {p['sec_fg']}; text-align: left;">
                 ⚽ 맞대결 득점 총합 및 후반 집중도
             </td>
         </tr>
         <tr>
                 """
                 for col in sub1_cols:
-                    html += f"<th colspan='{cs_1}' bgcolor='#f8fafc' style='padding: 7px 3px; border: 1px solid #cbd5e1; color: #334155; font-size: 12px; font-weight: bold; text-align: center;'>{col}</th>"
+                    html += f"<th colspan='{cs_1}' bgcolor='{p['th_bg']}' style='background-color: {p['th_bg']}; padding: 7px 3px; border: 1px solid {p['bd']}; color: {p['th_fg']}; font-size: 12px; font-weight: 700; text-align: center;'>{col}</th>"
                 html += "</tr>"
-                for _, r in goal_df[sub1_cols].iterrows():
+                for r_idx, (_, r) in enumerate(goal_df[sub1_cols].iterrows()):
+                    r_bg = p["row1"] if r_idx % 2 == 0 else p["row2"]
                     html += "<tr>"
                     for col in sub1_cols:
-                        html += f"<td colspan='{cs_1}' bgcolor='#ffffff' style='padding: 6px 3px; border: 1px solid #e2e8f0; color: #1e293b; font-size: 12px; text-align: center;'>{r[col]}</td>"
+                        html += f"<td colspan='{cs_1}' bgcolor='{r_bg}' style='background-color: {r_bg}; padding: 6px 3px; border: 1px solid {p['bd']}; color: {p['txt']}; font-size: 12px; text-align: center;'>{r[col]}</td>"
                     html += "</tr>"
 
             if sub2_cols:
                 cs_2 = total_cols // len(sub2_cols)
                 html += f"""
         <tr>
-            <td colspan="{total_cols}" bgcolor="#f1f5f9" style="padding: 9px 14px; border-top: 1px solid #cbd5e1; border-bottom: 1px solid #cbd5e1; font-size: 13px; font-weight: bold; color: #0f172a; text-align: left;">
+            <td colspan="{total_cols}" bgcolor="{p['sec_bg']}" style="background-color: {p['sec_bg']}; padding: 9px 14px; border-top: 1px solid {p['bd_strong']}; border-bottom: 1px solid {p['bd_strong']}; font-size: 13px; font-weight: 800; color: {p['sec_fg']}; text-align: left;">
                 📈 맞대결 경기당 평균득점 통계
             </td>
         </tr>
         <tr>
                 """
                 for col in sub2_cols:
-                    html += f"<th colspan='{cs_2}' bgcolor='#f8fafc' style='padding: 7px 3px; border: 1px solid #cbd5e1; color: #334155; font-size: 12px; font-weight: bold; text-align: center;'>{col}</th>"
+                    html += f"<th colspan='{cs_2}' bgcolor='{p['th_bg']}' style='background-color: {p['th_bg']}; padding: 7px 3px; border: 1px solid {p['bd']}; color: {p['th_fg']}; font-size: 12px; font-weight: 700; text-align: center;'>{col}</th>"
                 html += "</tr>"
-                for _, r in goal_df[sub2_cols].iterrows():
+                for r_idx, (_, r) in enumerate(goal_df[sub2_cols].iterrows()):
+                    r_bg = p["row1"] if r_idx % 2 == 0 else p["row2"]
                     html += "<tr>"
                     for col in sub2_cols:
-                        html += f"<td colspan='{cs_2}' bgcolor='#ffffff' style='padding: 6px 3px; border: 1px solid #e2e8f0; color: #1e293b; font-size: 12px; text-align: center;'>{r[col]}</td>"
+                        html += f"<td colspan='{cs_2}' bgcolor='{r_bg}' style='background-color: {r_bg}; padding: 6px 3px; border: 1px solid {p['bd']}; color: {p['txt']}; font-size: 12px; text-align: center;'>{r[col]}</td>"
                     html += "</tr>"
         except Exception:
             pass
 
+    disc_html = _disclaimer_tr(total_cols, theme_mode) if include_disclaimer else ""
     html += f"""
-        {_disclaimer_tr(total_cols)}
+        {disc_html}
     </table>
     """
     return html
@@ -538,7 +582,7 @@ def generate_naver_match_infographic(home_team, away_team, stats_data, goal_df=N
 # =========================================================
 # 🚑 부상자 인포그래픽 도표 생성 함수 (6번 탭용) — 4열 단일 테이블
 # =========================================================
-def generate_naver_injury_infographic(team_name, league_title, confirmed_list, doubt_list):
+def generate_naver_injury_infographic(team_name, league_title, confirmed_list, doubt_list, include_disclaimer=True):
     html = f"""
     <table align="center" width="100%" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 640px; margin: 0 auto; font-family: 'Malgun Gothic', '맑은 고딕', AppleSDGothicNeo-Regular, sans-serif; background-color: #ffffff; border: 2px solid #1e293b; border-collapse: collapse; color: #0f172a; text-align: center;">
         <tr>
@@ -638,8 +682,9 @@ def generate_naver_injury_infographic(team_name, league_title, confirmed_list, d
         </tr>
             """
 
+    disc_html = _disclaimer_tr(4, "light") if include_disclaimer else ""
     html += f"""
-        {_disclaimer_tr(4)}
+        {disc_html}
     </table>
     """
     return html
