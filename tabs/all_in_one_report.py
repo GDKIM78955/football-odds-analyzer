@@ -79,12 +79,15 @@ def _strip_all_disclaimers(html_str):
 def _polish_public_html(html_str):
     """
     [공개본 최종 보정]
-    1) 추천/권유 오해 문구 중립화 ('가치 배당(+EV)' -> '배당 대비 모델 괴리율', '우세' -> '수치 우위')
+    1) 추천/권유 오해 문구 중립화 ('가치 배당(+EV)', '우세', '우세팀 하이라이트')
     2) PC '🏠 홈 (N전)' / '🚗 원정 (N전)' 두 줄 꺾임 방지 (white-space: nowrap)
+    3) PC 배당대 맞춤 전적 · 맞대결(H2H) 3전 미만(1~2전) 소표본 100% -> '표본 부족' 통일
     """
     s = str(html_str)
     s = s.replace("가치 배당(+EV)", "배당 대비 모델 괴리율 (단순 산출·오차 주의)")
     s = s.replace("가치배당(+EV)", "모델 괴리율")
+    s = s.replace("우세팀 하이라이트", "수치 우위팀 하이라이트")
+    s = s.replace("우세팀", "수치 우위팀")
     s = s.replace("데이터 우세 방향", "데이터 수치 우위")
     s = s.replace("분포 우세", "분포 우위")
     s = s.replace("홈 우세", "홈 수치 우위")
@@ -97,6 +100,35 @@ def _polish_public_html(html_str):
         r'\1 white-space:nowrap;\2',
         s,
     )
+
+    # 3전 미만(1~2전) 전적 뒤 퍼센트 -> (표본 부족) 통일
+    def _mask_small_wdl(m):
+        w, d, l = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 0 < (w + d + l) < 3:
+            return f"{w}승 {d}무 {l}패 (표본 부족)"
+        return m.group(0)
+
+    s = re.sub(
+        r"(\d+)\s*승\s*(\d+)\s*무\s*(\d+)\s*패\s*(?:\([^)]*%[^)]*\)|(?:<[^>]+>|\s)*[·|]?(?:<[^>]+>|\s)*(?:승률|무패)\s*(?:<[^>]+>|\s)*\d+(?:\.\d+)?%(?:</[^>]+>)*)",
+        _mask_small_wdl,
+        s,
+    )
+
+    # 1~2전 단독 표본 셀 내부의 승률/적중/오버/언더 % -> 표본 부족 통일
+    def _mask_small_td(m):
+        td_html = m.group(0)
+        if re.search(r"(?<!\d)(?:[3-9]|\d{2,})전", td_html):
+            return td_html
+        if re.search(r"(?<!\d)[12]전", td_html):
+            td_html = re.sub(
+                r"(승률|무패|적중률?|오버|언더)\s*((?:<[^>]+>)*)\s*\d+(?:\.\d+)?%",
+                r"\1 \2표본 부족",
+                td_html,
+            )
+            td_html = re.sub(r"\(\s*\d+(?:\.\d+)?%\s*\)", "(표본 부족)", td_html)
+        return td_html
+
+    s = re.sub(r"<td\b[^>]*>(?:(?!<td\b)[\s\S])*?</td>", _mask_small_td, s, flags=re.IGNORECASE)
     return s
 
 
@@ -557,7 +589,7 @@ def _generate_injury_detail_card_html(home_team, away_team, h_split_inj, a_split
         {_pc_rows(away_team, "🚗 원정", p["red"], a_conf, a_gtd)}
     </table>
     """
-# ==================== PART 1 끝 (엔터 1번 후 PART 2 붙여넣기) ====================
+# ==================== PART 1 끝 (기존 PART 2·3은 수정 없이 그대로 유지!) ====================
 # ==================== PART 2 시작 ====================
 import numpy as np
 
