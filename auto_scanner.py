@@ -12,13 +12,14 @@ from datetime import datetime, timedelta, date
 from PIL import Image
 from database import get_gspread_client, load_sheet_data, clear_sheet_cache
 
-# 사용 중인 12개 리그 전용 목록 (화면 표시명: (API 키, 시트 리그명))
+# 사용 중인 13개 리그 전용 목록 (화면 표시명: (API 키, 시트 리그명))
 ODDS_API_LEAGUES = {
     "🏴󠁧󠁢󠁥󠁮󠁧󠁿 잉글랜드 1부 (PL)": ("soccer_epl", "PL"),
     "🏴󠁧󠁢󠁥󠁮󠁧󠁿 잉글랜드 2부 (챔피언십)": ("soccer_efl_champ", "챔피언십"),
     "🇪🇸 스페인 1부 (라리가)": ("soccer_spain_la_liga", "라리가"),
     "🇩🇪 독일 1부 (분데스리가)": ("soccer_germany_bundesliga", "분데스리가"),
     "🇮🇹 이탈리아 1부 (세리에A)": ("soccer_italy_serie_a", "세리에A"),
+    "🇫🇷 프랑스 1부 (리그앙)": ("soccer_france_ligue_one", "리그앙"),
     "🇳🇱 네덜란드 1부 (에레디비시)": ("soccer_netherlands_eredivisie", "에레디비시"),
     "🇵🇹 포르투갈 1부 (포르투갈1부)": ("soccer_portugal_primeira_liga", "포르투갈1부"),
     "🇹🇷 튀르키예 1부 (튀르키예1부)": ("soccer_turkey_super_league", "튀르키예1부"),
@@ -99,6 +100,28 @@ TEAM_EN_TO_KR = {
     "FC St. Pauli": "장크트파울리", "VfB Stuttgart": "슈투트가르트", "Stuttgart": "슈투트가르트",
     "Union Berlin": "우니온베를린", "VfL Bochum": "보훔", "VfL Wolfsburg": "볼프스부르크",
     "Wolfsburg": "볼프스부르크", "Werder Bremen": "베르더브레멘",
+    # 프랑스 리그앙
+    "Paris Saint Germain": "PSG", "Paris Saint-Germain": "PSG",
+    "Marseille": "마르세유", "Olympique de Marseille": "마르세유",
+    "AS Monaco": "모나코", "Monaco": "모나코",
+    "Lille": "릴", "LOSC Lille": "릴",
+    "Lyon": "리옹", "Olympique Lyonnais": "리옹",
+    "Nice": "니스", "OGC Nice": "니스",
+    "RC Lens": "랑스", "Lens": "랑스",
+    "Rennes": "렌", "Stade Rennais": "렌",
+    "Brest": "브레스트", "Stade Brestois 29": "브레스트",
+    "Strasbourg": "스트라스부르", "RC Strasbourg": "스트라스부르",
+    "Toulouse": "툴루즈", "Toulouse FC": "툴루즈",
+    "Nantes": "낭트", "FC Nantes": "낭트",
+    "Reims": "랭스", "Stade de Reims": "랭스",
+    "Montpellier": "몽펠리에", "Montpellier HSC": "몽펠리에",
+    "Auxerre": "오세르", "AJ Auxerre": "오세르",
+    "Angers": "앙제", "Angers SCO": "앙제",
+    "Le Havre": "르아브르", "Le Havre AC": "르아브르",
+    "Saint-Etienne": "생테티엔", "AS Saint-Etienne": "생테티엔",
+    "Lorient": "로리앙", "FC Lorient": "로리앙",
+    "Metz": "메스", "FC Metz": "메스",
+    "Paris FC": "파리FC",
     # 에레디비시
     "Ajax": "아약스", "PSV Eindhoven": "PSV", "Feyenoord": "페예노르트",
     "AZ Alkmaar": "AZ알크마르", "FC Twente": "트벤테", "FC Utrecht": "위트레흐트",
@@ -623,9 +646,24 @@ def save_df_to_scan_sheet(spreadsheet_id, df_checked, overseas_bookmakers):
     if not client:
         return 0, 0, "구글 시트 연결 실패"
 
-    spreadsheet = client.open_by_key(spreadsheet_id)
-    ws_scan = spreadsheet.worksheet("라운드스캔")
-    all_data = ws_scan.get_all_values()
+    ws_scan = None
+    all_data = None
+    last_err = None
+    for attempt in range(3):
+        try:
+            spreadsheet = client.open_by_key(spreadsheet_id)
+            ws_scan = spreadsheet.worksheet("라운드스캔")
+            all_data = ws_scan.get_all_values()
+            last_err = None
+            break
+        except Exception as e:
+            last_err = e
+            if attempt < 2:
+                time.sleep(3.0 * (attempt + 1))
+
+    if last_err is not None:
+        return 0, 0, f"구글 시트 API 일시 지연(잠시 후 다시 눌러주세요): {last_err}"
+
     if not all_data:
         return 0, 0, "'라운드스캔' 시트에 1행 헤더가 없습니다."
 
@@ -660,14 +698,22 @@ def save_df_to_scan_sheet(spreadsheet_id, df_checked, overseas_bookmakers):
                 out_row.append("")
 
         key = (home, away)
-        if key in existing_map:
-            r_idx = existing_map[key]
-            ws_scan.update(f"A{r_idx}:{end_col_letter}{r_idx}", [out_row], value_input_option="USER_ENTERED")
-            updated_cnt += 1
-        else:
-            ws_scan.append_row(out_row, value_input_option="USER_ENTERED", table_range="A1")
-            appended_cnt += 1
-        time.sleep(0.1)
+        for attempt in range(3):
+            try:
+                if key in existing_map:
+                    r_idx = existing_map[key]
+                    ws_scan.update(f"A{r_idx}:{end_col_letter}{r_idx}", [out_row], value_input_option="USER_ENTERED")
+                    updated_cnt += 1
+                else:
+                    ws_scan.append_row(out_row, value_input_option="USER_ENTERED", table_range="A1")
+                    appended_cnt += 1
+                break
+            except Exception as e:
+                if attempt < 2:
+                    time.sleep(2.5 * (attempt + 1))
+                else:
+                    return updated_cnt, appended_cnt, f"저장 중 API 지연({home} vs {away}): {e}"
+        time.sleep(0.15)
 
     clear_sheet_cache()
     st.cache_data.clear()
@@ -691,7 +737,7 @@ def render_auto_scanner(spreadsheet_id, overseas_bookmakers):
     # 1) The Odds API 다중 리그 + 날짜 필터 수집
     with c_api:
         with st.container(border=True):
-            st.markdown("##### 1️⃣ The Odds API 해외 7개사 일괄 수집 (12개 리그 · 날짜 컷)")
+            st.markdown("##### 1️⃣ The Odds API 해외 7개사 일괄 수집 (13개 리그 · 날짜 컷)")
             st.caption("원하는 리그를 여러 개 고르고 날짜 범위를 지정하면 한글 팀명으로 자동 변환해 불러옵니다.")
 
             sel_leagues = st.multiselect(
