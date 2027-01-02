@@ -1012,15 +1012,15 @@ def _assemble_all_in_one_html(
 
     prev = bundle["prev"]
     sim = bundle["sim"]
-    so_rows = bundle["so_rows"]
-    h_inj_split = bundle["h_inj_split"]
-    a_inj_split = bundle["a_inj_split"]
-    h_avg_t4 = bundle["h_avg_t4"]
-    a_avg_t4 = bundle["a_avg_t4"]
-    h2h_bundle = bundle["h2h_bundle"]
-    h_rpt = bundle["h_rpt"]
-    a_rpt = bundle["a_rpt"]
-    sn_lbl = bundle["season"]
+    so_rows = bundle.get("so_rows", [])
+    h_inj_split = bundle.get("h_inj_split", ([], []))
+    a_inj_split = bundle.get("a_inj_split", ([], []))
+    h_avg_t4 = bundle.get("h_avg_t4")
+    a_avg_t4 = bundle.get("a_avg_t4")
+    h2h_bundle = bundle.get("h2h_bundle")
+    h_rpt = bundle.get("h_rpt")
+    a_rpt = bundle.get("a_rpt")
+    sn_lbl = bundle.get("season", "전체")
 
     blocks = []
 
@@ -1061,7 +1061,7 @@ def _assemble_all_in_one_html(
             s_html = generate_naver_simulation_infographic(prev, sim, theme_mode=eff_theme, include_disclaimer=False)
             blocks.append(_strip_all_disclaimers(s_html))
 
-    # ⑧ 결장 확정 vs 결장 의심(GTD) 상세 명단
+    # ⑤ 결장 확정 vs 결장 의심(GTD) 상세 명단
     if sel_parts["injury"]:
         blocks.append(
             _generate_injury_detail_card_html(
@@ -1070,7 +1070,7 @@ def _assemble_all_in_one_html(
             )
         )
 
-    # ⑤ 오늘 설정 배당대 맞춤 전적
+    # ⑥ 오늘 설정 배당대 맞춤 전적
     if sel_parts["oddsband"]:
         df_src = df_stats if ob_cfg["use_all_history"] else df_filtered
         tol = ob_cfg["tol"]
@@ -1096,7 +1096,7 @@ def _assemble_all_in_one_html(
             ob_html = generate_naver_matchup_odds_band_infographic(h_ob, a_ob, ob_cfg["scope_label"], theme_mode=eff_theme, include_disclaimer=False)
             blocks.append(_strip_all_disclaimers(ob_html))
 
-    # ⑥ 역대 맞대결(H2H) & 올 시즌 1차전
+    # ⑦ 역대 맞대결(H2H) & 올 시즌 1차전
     if sel_parts["h2h"] and h2h_bundle:
         if use_compact:
             blocks.append(_generate_compact_h2h_html(h2h_bundle, theme_mode=eff_theme, max_w=max_w, naver_blog=is_naver_blog))
@@ -1120,7 +1120,7 @@ def _assemble_all_in_one_html(
                 )
                 blocks.append(_strip_all_disclaimers(fl_html))
 
-    # ⑨ 팀별 세부 경기내용 평균 (4번 탭: 7대 지표 · 포메이션 · 전후반 득점)
+    # ⑧ 팀별 세부 경기내용 평균 (4번 탭: 7대 지표 · 포메이션 · 전후반 득점)
     if sel_parts["teamavg"] and (h_avg_t4 or a_avg_t4):
         blocks.append(
             _generate_team_avg_stats_card_html(
@@ -1129,7 +1129,7 @@ def _assemble_all_in_one_html(
             )
         )
 
-    # ⑦ 홈/원정 팀 상세 스카우팅
+    # ⑨ 홈/원정 팀 상세 스카우팅
     if sel_parts["scout"] and (h_rpt or a_rpt):
         if use_compact:
             blocks.append(_generate_compact_scout_html(h_rpt, a_rpt, theme_mode=eff_theme, max_w=max_w, naver_blog=is_naver_blog))
@@ -1353,14 +1353,14 @@ def render_all_in_one_report(
                 a_uri, _ = _generate_charts_image(a_rpt, theme_mode=theme_mode)
                 a_rpt["chart_uri"] = a_uri
 
-            st.session_state["t8_aio_bundle"] = {
+            st.session_state["t8_aio_bundle_v2"] = {
                 "fx": fx, "season": sel_season, "prev": prev_data, "sim": sim_data,
                 "so_rows": so_rows, "h_inj_split": h_inj_split, "a_inj_split": a_inj_split,
                 "h_avg_t4": h_avg_t4, "a_avg_t4": a_avg_t4,
                 "h2h_bundle": h2h_bundle, "h_rpt": h_rpt, "a_rpt": a_rpt,
             }
 
-    bundle = st.session_state.get("t8_aio_bundle")
+    bundle = st.session_state.get("t8_aio_bundle_v2")
     if bundle and bundle["fx"]["home"] == fx["home"] and bundle["fx"]["away"] == fx["away"]:
         sel_parts = {
             "exec": chk_exec, "sameodds": chk_sameodds, "preview": chk_preview,
