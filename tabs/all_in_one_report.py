@@ -977,6 +977,141 @@ def _generate_compact_scout_html(h_rpt, a_rpt, theme_mode="dark", max_w="480px",
 # ==================== PART 2 끝 (엔터 1번 후 PART 3 붙여넣기) ====================
 # ==================== PART 3 시작 ====================
 
+def _generate_cross_validation_card_html(
+    prev,
+    sim,
+    rank_item,
+    theme_mode="dark",
+    max_w="820px",
+    naver_blog=False,
+    is_mobile=False,
+):
+    """② 모델 교차 검증 카드: 과거 배당 통계 순위(tab7 연동) vs AI 전력·부상 시뮬레이션 간극 비교"""
+    p = _get_palette(theme_mode, naver_blog=naver_blog)
+    hm, aw = prev["home"], prev["away"]
+
+    if not rank_item or rank_item.get("best_code") == "N" or rank_item.get("best_total", 0) == 0:
+        return f"""
+        <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, naver_blog=naver_blog)}">
+            <tr>
+                <td bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:12px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
+                    <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800;">🔀 CROSS-VALIDATION · 과거 배당 순위 vs AI 시뮬레이션</div>
+                    <div style="font-size:15.5px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">모델 교차 검증 결과</div>
+                </td>
+            </tr>
+            <tr>
+                <td bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:12px 14px; font-size:12.5px; color:{p['sub']}; text-align:left;">
+                    ⚪ 현재 이 경기의 배당 구간과 일치하는 과거 동일배당 표본이 없어, <b>AI 전력·부상 시뮬레이션(홈 {sim['hw_pct']}% · 무 {sim['dr_pct']}% · 원정 {sim['aw_pct']}%)</b>을 단독 참고하시기 바랍니다.
+                </td>
+            </tr>
+        </table>
+        """
+
+    code = rank_item["best_code"]
+    rk = rank_item["rank"]
+    tot_rk = rank_item["total_ranked"]
+    hist_prob = float(rank_item["best_prob"])
+    hits = int(rank_item["best_hits"])
+    tot = int(rank_item["best_total"])
+    adj_sc = rank_item["best_adj"]
+    ou_l = rank_item.get("ou_line", prev["ou_line"])
+    bm_cnt = rank_item.get("active_bm_cnt", 11)
+    qual_txt = "" if rank_item.get("qualified", True) else " · 소표본 주의"
+
+    # 동일 항목 기준 AI 시뮬레이션 확률 매칭
+    if code == "H":
+        item_name = f"🏠 {hm} 승"
+        sim_prob = float(sim["hw_pct"])
+        ai_top = max([("H", sim["hw_pct"]), ("D", sim["dr_pct"]), ("A", sim["aw_pct"])], key=lambda x: x[1])[0]
+    elif code == "D":
+        item_name = "⚖️ 무승부"
+        sim_prob = float(sim["dr_pct"])
+        ai_top = max([("H", sim["hw_pct"]), ("D", sim["dr_pct"]), ("A", sim["aw_pct"])], key=lambda x: x[1])[0]
+    elif code == "A":
+        item_name = f"🚗 {aw} 승"
+        sim_prob = float(sim["aw_pct"])
+        ai_top = max([("H", sim["hw_pct"]), ("D", sim["dr_pct"]), ("A", sim["aw_pct"])], key=lambda x: x[1])[0]
+    elif code == "OV":
+        item_name = f"📈 {ou_l} 오버"
+        sim_prob = float(sim["ov_pct"])
+        ai_top = "OV" if sim["ov_pct"] >= 50.0 else "UN"
+    else:
+        item_name = f"📉 {ou_l} 언더"
+        sim_prob = round(100.0 - float(sim["ov_pct"]), 1)
+        ai_top = "OV" if sim["ov_pct"] >= 50.0 else "UN"
+
+    gap = round(sim_prob - hist_prob, 1)
+    abs_gap = abs(gap)
+    same_dir = (ai_top == code)
+
+    if same_dir and abs_gap <= 10.0:
+        verdict_txt = f"🟢 완전 일치 (간극 {gap:+.1f}%p)"
+        verdict_col = p["green"]
+        verdict_desc = "과거 배당 통계와 현재 전력·부상 시뮬레이션이 같은 방향·유사한 확률로 수렴합니다."
+    elif same_dir and abs_gap <= 18.0:
+        verdict_txt = f"🟡 방향 일치 · 수치 차이 (간극 {gap:+.1f}%p)"
+        verdict_col = p["gold"]
+        verdict_desc = "두 모델의 우세 방향은 같으나, 당일 전력/결장 변수로 인해 확률 폭에 차이가 발생했습니다."
+    else:
+        verdict_txt = f"🔴 불일치 · 간극 주의 (간극 {gap:+.1f}%p)"
+        verdict_col = p["red"]
+        verdict_desc = "과거 배당 패턴과 현재 경기력·결장 변수가 서로 다른 신호를 보이고 있어 신중한 해석이 필요합니다."
+
+    # 원인 1줄 자동 분석
+    h_drop = float(sim["h_inj"].get("atk_drop_pct", 0.0))
+    a_drop = float(sim["a_inj"].get("atk_drop_pct", 0.0))
+    h_cnt = int(sim["h_inj"].get("count", 0))
+    a_cnt = int(sim["a_inj"].get("count", 0))
+    if h_drop >= 10.0 or a_drop >= 10.0:
+        cause_txt = f"결장자 공백 반영 (홈 {h_cnt}명 -{h_drop}% · 원정 {a_cnt}명 -{a_drop}%)"
+    elif abs(float(prev["h_avg"]) - float(prev["a_avg"])) >= 8.0:
+        cause_txt = f"양 팀 6각형 전력 격차 반영 ({hm} {prev['h_avg']}점 vs {aw} {prev['a_avg']}점)"
+    else:
+        cause_txt = "과거 배당 평균 분포 대비 올 시즌 양 팀 xG·득실 효율 차이 반영"
+
+    pad_v = "10px 6px" if is_mobile else "12px 10px"
+    num_sz = "18px" if is_mobile else "21px"
+
+    return f"""
+    <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, accent=True, naver_blog=naver_blog)}">
+        <tr>
+            <td colspan="3" bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:12px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
+                <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800;">🔀 MODEL CROSS-VALIDATION · 당일 전경기 순위 연동</div>
+                <div style="font-size:16px; font-weight:900; color:{p['hdr_fg']}; margin-top:2px;">
+                    과거 배당 통계 순위: <span style="color:{p['gold']};">전체 {tot_rk}경기 중 {rk}위</span>
+                    <span style="font-size:11.5px; color:{p['hdr_sub']}; font-weight:600;">(신뢰도 {adj_sc}점{qual_txt})</span>
+                </div>
+                <div style="font-size:12.5px; font-weight:800; color:{verdict_col}; margin-top:5px;">{verdict_txt}</div>
+            </td>
+        </tr>
+        <tr>
+            <td width="34%" bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:{pad_v}; text-align:center; border-right:1px solid {p['bd']}; border-bottom:1px solid {p['bd']};">
+                <div style="font-size:11px; color:{p['sub']}; font-weight:700;">📊 과거 배당 통계</div>
+                <div style="font-size:{num_sz}; font-weight:900; color:{p['blue']}; margin-top:2px;">{hist_prob:.1f}%</div>
+                <div style="font-size:10.5px; color:{p['sub']};">{item_name} ({hits}/{tot}건)</div>
+            </td>
+            <td width="33%" bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:{pad_v}; text-align:center; border-right:1px solid {p['bd']}; border-bottom:1px solid {p['bd']};">
+                <div style="font-size:11px; color:{p['sub']}; font-weight:700;">🤖 AI 데이터 시뮬</div>
+                <div style="font-size:{num_sz}; font-weight:900; color:{p['txt']}; margin-top:2px;">{sim_prob:.1f}%</div>
+                <div style="font-size:10.5px; color:{p['sub']};">부상반영 10,000회</div>
+            </td>
+            <td width="33%" bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:{pad_v}; text-align:center; border-bottom:1px solid {p['bd']};">
+                <div style="font-size:11px; color:{p['sub']}; font-weight:700;">📐 모델 간극 (Gap)</div>
+                <div style="font-size:{num_sz}; font-weight:900; color:{verdict_col}; margin-top:2px;">{gap:+.1f}%p</div>
+                <div style="font-size:10.5px; color:{p['sub']};">{'방향 일치' if same_dir else '방향 불일치'}</div>
+            </td>
+        </tr>
+        <tr>
+            <td colspan="3" bgcolor="{p['row2']}" style="background-color:{p['row2']}; padding:10px 14px; font-size:12px; color:{p['body']}; line-height:1.75; text-align:left;">
+                <b style="color:{p['txt']};">• 교차 해석:</b> {verdict_desc}<br>
+                <b style="color:{p['txt']};">• 주요 원인:</b> {cause_txt} <span style="color:{p['sub']};">({bm_cnt}개사 배당 통계 대조)</span><br>
+                <span style="font-size:11px; color:{p['sub']};">※ 특정 결과를 권유하지 않으며, 과거 배당 통계와 AI 전력 분석의 일치·간극 데이터만 객관적으로 제공합니다.</span>
+            </td>
+        </tr>
+    </table>
+    """
+
+
 def _assemble_all_in_one_html(
     bundle,
     sel_parts,
@@ -989,7 +1124,7 @@ def _assemble_all_in_one_html(
     df_filtered,
     bm_lookup,
 ):
-    """체크된 9개 파트 + 플랫폼(네이버 카페/블로그/구글) + 화면폭(모바일/PC)에 맞춰 HTML 조립"""
+    """체크된 10개 파트 + 플랫폼(네이버 카페/블로그/구글) + 화면폭(모바일/PC)에 맞춰 HTML 조립"""
     from tabs.tab8_scouting import (
         SAME_ODDS_TOL,
         _compute_team_custom_odds_band_stats,
@@ -1012,6 +1147,7 @@ def _assemble_all_in_one_html(
 
     prev = bundle["prev"]
     sim = bundle["sim"]
+    rank_item = bundle.get("rank_item")
     so_rows = bundle.get("so_rows", [])
     h_inj_split = bundle.get("h_inj_split", ([], []))
     a_inj_split = bundle.get("a_inj_split", ([], []))
@@ -1035,7 +1171,17 @@ def _assemble_all_in_one_html(
         else:
             blocks.append(generate_naver_executive_summary_card(prev, sim, theme_mode=eff_theme, include_disclaimer=False))
 
-    # ② 동일배당(±0.03) 승무패 + 핸디캡 + 언오버 표
+    # ② 모델 교차 검증 (과거 배당 통계 당일 순위 vs AI 데이터 시뮬레이션 간극)
+    if sel_parts["crossval"]:
+        blocks.append(
+            _generate_cross_validation_card_html(
+                prev, sim, rank_item,
+                theme_mode=eff_theme, max_w=max_w,
+                naver_blog=is_naver_blog, is_mobile=is_mobile,
+            )
+        )
+
+    # ③ 동일배당(±0.03) 승무패 + 핸디캡 + 언오버 표
     if sel_parts["sameodds"]:
         blocks.append(
             _generate_same_odds_table_html(
@@ -1045,7 +1191,7 @@ def _assemble_all_in_one_html(
             )
         )
 
-    # ③ 1:1 매치 프리뷰
+    # ④ 1:1 매치 프리뷰
     if sel_parts["preview"]:
         if use_compact:
             blocks.append(_generate_compact_preview_html(prev, theme_mode=eff_theme, max_w=max_w, naver_blog=is_naver_blog))
@@ -1053,7 +1199,7 @@ def _assemble_all_in_one_html(
             p_html = generate_naver_matchup_preview_infographic(prev, theme_mode=eff_theme, cafe_mode=cafe_mode_flag, include_disclaimer=False)
             blocks.append(_strip_all_disclaimers(p_html))
 
-    # ④ 부상자 반영 10,000회 시뮬레이션
+    # ⑤ 부상자 반영 10,000회 시뮬레이션
     if sel_parts["sim"]:
         if use_compact:
             blocks.append(_generate_compact_sim_html(prev, sim, theme_mode=eff_theme, max_w=max_w, naver_blog=is_naver_blog))
@@ -1061,7 +1207,7 @@ def _assemble_all_in_one_html(
             s_html = generate_naver_simulation_infographic(prev, sim, theme_mode=eff_theme, include_disclaimer=False)
             blocks.append(_strip_all_disclaimers(s_html))
 
-    # ⑤ 결장 확정 vs 결장 의심(GTD) 상세 명단
+    # ⑥ 결장 확정 vs 결장 의심(GTD) 상세 명단
     if sel_parts["injury"]:
         blocks.append(
             _generate_injury_detail_card_html(
@@ -1070,7 +1216,7 @@ def _assemble_all_in_one_html(
             )
         )
 
-    # ⑥ 오늘 설정 배당대 맞춤 전적
+    # ⑦ 오늘 설정 배당대 맞춤 전적
     if sel_parts["oddsband"]:
         df_src = df_stats if ob_cfg["use_all_history"] else df_filtered
         tol = ob_cfg["tol"]
@@ -1096,7 +1242,7 @@ def _assemble_all_in_one_html(
             ob_html = generate_naver_matchup_odds_band_infographic(h_ob, a_ob, ob_cfg["scope_label"], theme_mode=eff_theme, include_disclaimer=False)
             blocks.append(_strip_all_disclaimers(ob_html))
 
-    # ⑦ 역대 맞대결(H2H) & 올 시즌 1차전
+    # ⑧ 역대 맞대결(H2H) & 올 시즌 1차전
     if sel_parts["h2h"] and h2h_bundle:
         if use_compact:
             blocks.append(_generate_compact_h2h_html(h2h_bundle, theme_mode=eff_theme, max_w=max_w, naver_blog=is_naver_blog))
@@ -1120,7 +1266,7 @@ def _assemble_all_in_one_html(
                 )
                 blocks.append(_strip_all_disclaimers(fl_html))
 
-    # ⑧ 팀별 세부 경기내용 평균 (4번 탭: 7대 지표 · 포메이션 · 전후반 득점)
+    # ⑨ 팀별 세부 경기내용 평균 (4번 탭: 7대 지표 · 포메이션 · 전후반 득점)
     if sel_parts["teamavg"] and (h_avg_t4 or a_avg_t4):
         blocks.append(
             _generate_team_avg_stats_card_html(
@@ -1129,7 +1275,7 @@ def _assemble_all_in_one_html(
             )
         )
 
-    # ⑨ 홈/원정 팀 상세 스카우팅
+    # ⑩ 홈/원정 팀 상세 스카우팅
     if sel_parts["scout"] and (h_rpt or a_rpt):
         if use_compact:
             blocks.append(_generate_compact_scout_html(h_rpt, a_rpt, theme_mode=eff_theme, max_w=max_w, naver_blog=is_naver_blog))
@@ -1170,7 +1316,8 @@ def render_all_in_one_report(
     theme_mode,
     inc_disc,
 ):
-    """[8번 탭 신규 메뉴] 라운드스캔 경기 1개 선택 -> 9개 파트 체크박스 통합 올인원 리포트 빌더"""
+    """[8번 탭 신규 메뉴] 라운드스캔 경기 1개 선택 -> 10개 파트(교차검증 포함) 올인원 리포트 빌더"""
+    from tabs.tab7_top20 import compute_round_odds_ranking
     from tabs.tab8_scouting import (
         LOGO_FOLDER_ID,
         SAME_ODDS_TOL,
@@ -1186,29 +1333,42 @@ def render_all_in_one_report(
         _generate_charts_image,
     )
 
-    st.markdown("### 📦 올인원 경기 리포트 (라운드스캔 1경기 → 9개 전체 파트 원클릭 통합)")
-    st.caption("3·4·5·8번 탭과 부상자 명단까지 한 곳에 모아 중복 면책조항 없이 한 번에 복사합니다. PC 표준형은 전체 상세 풀버전, 모바일 최적화형은 핵심 요약 + PC 안내 배너가 포함됩니다.")
+    st.markdown("### 📦 올인원 경기 리포트 (라운드스캔 1경기 → 10개 전체 파트 & 모델 교차 검증 통합)")
+    st.caption("3·4·5·7·8번 탭과 부상자 명단까지 한 곳에 모아 중복 면책조항 없이 한 번에 복사합니다. 당일 과거 배당 순위와 AI 시뮬레이션 간극도 자동 비교됩니다.")
 
     if st.button("📡 '라운드스캔' 시트 경기 목록 불러오기", type="primary", use_container_width=True, key="btn_aio_load_rs"):
-        with st.spinner("라운드스캔 시트에서 등록된 경기를 불러오는 중입니다..."):
+        with st.spinner("라운드스캔 경기 목록과 당일 전경기 과거 배당 순위를 불러오는 중입니다..."):
             fixtures, rs_cols = _load_round_scan_fixtures(spreadsheet_id, overseas_bookmakers)
             if not fixtures:
                 st.warning(f"⚠️ '라운드스캔' 시트에 등록된 경기가 없습니다. (감지 컬럼: {rs_cols or '없음'})")
                 st.session_state.pop("t8_aio_fixtures", None)
+                st.session_state.pop("t8_aio_rank_map", None)
             else:
+                all_bms = ["배트맨"] + [b for b in overseas_bookmakers if b != "배트맨"]
+                ranked_all, _, _ = compute_round_odds_ranking(
+                    spreadsheet_id, all_bms, overseas_bookmakers,
+                    tol=SAME_ODDS_TOL, min_match_cnt=5, default_ou=2.5,
+                )
+                rank_map = {(x["home"], x["away"]): x for x in ranked_all}
                 st.session_state["t8_aio_fixtures"] = fixtures
-                st.success(f"✅ 총 {len(fixtures)}경기를 불러왔습니다! 아래에서 경기를 선택하세요.")
+                st.session_state["t8_aio_rank_map"] = rank_map
+                st.success(f"✅ 총 {len(fixtures)}경기 및 당일 전경기 배당 순위 연동 완료! 아래에서 경기를 선택하세요.")
 
     fixtures = st.session_state.get("t8_aio_fixtures", [])
     if not fixtures:
         st.info("💡 위 버튼을 눌러 '라운드스캔' 시트 경기를 먼저 불러와 주세요.")
         return
 
-    match_labels = [
-        f"#{i+1} [{fx.get('league') or '-'}] {fx['home']} vs {fx['away']} "
-        f"(배트맨 {fx['bm_h']:.2f}/{fx['bm_d']:.2f}/{fx['bm_a']:.2f} · 핸디 {format_hc_label(fx['hc_line'])} · 언오버 {fx['ou_line']})"
-        for i, fx in enumerate(fixtures)
-    ]
+    rank_map = st.session_state.get("t8_aio_rank_map", {})
+    match_labels = []
+    for i, fx_i in enumerate(fixtures):
+        rk_o = rank_map.get((fx_i["home"], fx_i["away"]))
+        rk_tag = f" [배당 {rk_o['rank']}/{rk_o['total_ranked']}위]" if rk_o else ""
+        match_labels.append(
+            f"#{i+1}{rk_tag} [{fx_i.get('league') or '-'}] {fx_i['home']} vs {fx_i['away']} "
+            f"(배트맨 {fx_i['bm_h']:.2f}/{fx_i['bm_d']:.2f}/{fx_i['bm_a']:.2f} · 핸디 {format_hc_label(fx_i['hc_line'])} · 언오버 {fx_i['ou_line']})"
+        )
+
     sel_idx = st.selectbox(
         "⚽ 올인원 리포트를 작성할 경기 선택",
         range(len(match_labels)),
@@ -1232,16 +1392,17 @@ def render_all_in_one_report(
         "📐 화면 폭 레이아웃",
         [
             "📱 모바일 최적화형 (480px · 핵심 요약 + PC 안내 포함)",
-            "💻 PC 표준형 (820px · 9개 파트 전체 풀버전)",
+            "💻 PC 표준형 (820px · 10개 파트 전체 풀버전)",
         ],
         index=1,
         key="aio_layout_mode",
     )
 
-    st.markdown("##### ☑️ 포함할 분석 파트 선택 (9개 전체 파트 자유 조합)")
-    pr1, pr2, _ = st.columns([1.2, 1.1, 1.8])
+    st.markdown("##### ☑️ 포함할 분석 파트 선택 (10개 전체 파트 자유 조합)")
+    pr1, pr2, _ = st.columns([1.2, 1.2, 1.7])
     if pr1.button("⚡ 모바일 1분 추천 조합", use_container_width=True, key="btn_aio_preset_fast"):
         st.session_state["aio_chk_exec"] = True
+        st.session_state["aio_chk_crossval"] = True
         st.session_state["aio_chk_sameodds"] = True
         st.session_state["aio_chk_preview"] = False
         st.session_state["aio_chk_sim"] = True
@@ -1251,27 +1412,29 @@ def render_all_in_one_report(
         st.session_state["aio_chk_teamavg"] = False
         st.session_state["aio_chk_scout"] = False
         st.rerun()
-    if pr2.button("📦 9개 전체 선택 (PC 풀버전)", use_container_width=True, key="btn_aio_preset_all"):
-        for k in ["exec", "sameodds", "preview", "sim", "injury", "oddsband", "h2h", "teamavg", "scout"]:
+    if pr2.button("📦 10개 전체 선택 (PC 풀버전)", use_container_width=True, key="btn_aio_preset_all"):
+        for k in ["exec", "crossval", "sameodds", "preview", "sim", "injury", "oddsband", "h2h", "teamavg", "scout"]:
             st.session_state[f"aio_chk_{k}"] = True
         st.rerun()
 
     k1, k2, k3 = st.columns(3)
     chk_exec = k1.checkbox("① ⚡ 1장 핵심 요약", value=True, key="aio_chk_exec")
-    chk_sameodds = k2.checkbox("② 🎯 동일배당(승무패·핸디·오버)", value=True, key="aio_chk_sameodds")
-    chk_preview = k3.checkbox("③ ⚔️ 1:1 매치 프리뷰", value=True, key="aio_chk_preview")
+    chk_crossval = k2.checkbox("② 🔀 모델 교차 검증 (순위·간극)", value=True, key="aio_chk_crossval")
+    chk_sameodds = k3.checkbox("③ 🎯 동일배당(승무패·핸디·오버)", value=True, key="aio_chk_sameodds")
 
     k4, k5, k6 = st.columns(3)
-    chk_sim = k4.checkbox("④ 🎮 부상자 10,000회 시뮬", value=True, key="aio_chk_sim")
-    chk_injury = k5.checkbox("⑤ 🚑 결장 확정·의심(GTD) 명단", value=True, key="aio_chk_injury")
-    chk_oddsband = k6.checkbox("⑥ 📊 오늘 배당대 맞춤 전적", value=True, key="aio_chk_oddsband")
+    chk_preview = k4.checkbox("④ ⚔️ 1:1 매치 프리뷰", value=True, key="aio_chk_preview")
+    chk_sim = k5.checkbox("⑤ 🎮 부상자 10,000회 시뮬", value=True, key="aio_chk_sim")
+    chk_injury = k6.checkbox("⑥ 🚑 결장 확정·의심(GTD) 명단", value=True, key="aio_chk_injury")
 
     k7, k8, k9 = st.columns(3)
-    chk_h2h = k7.checkbox("⑦ 🔄 역대 맞대결 & 1차전", value=True, key="aio_chk_h2h")
-    chk_teamavg = k8.checkbox("⑧ 📈 팀별 세부 경기내용 평균(4번탭)", value=True, key="aio_chk_teamavg")
-    chk_scout = k9.checkbox("⑨ 📋 양 팀 종합 스카우팅", value=True, key="aio_chk_scout")
+    chk_oddsband = k7.checkbox("⑦ 📊 오늘 배당대 맞춤 전적", value=True, key="aio_chk_oddsband")
+    chk_h2h = k8.checkbox("⑧ 🔄 역대 맞대결 & 1차전", value=True, key="aio_chk_h2h")
+    chk_teamavg = k9.checkbox("⑨ 📈 팀별 세부 경기내용 평균(4번탭)", value=True, key="aio_chk_teamavg")
 
-    with st.expander("⚙️ ⑥ 배당대 맞춤 전적 세부 설정 (기본 ±0.05 · 역대 누적)", expanded=False):
+    chk_scout = st.checkbox("⑩ 📋 양 팀 종합 스카우팅 (상세)", value=True, key="aio_chk_scout")
+
+    with st.expander("⚙️ ⑦ 배당대 맞춤 전적 세부 설정 (기본 ±0.05 · 역대 누적)", expanded=False):
         o1, o2, o3 = st.columns(3)
         ob_tol = o1.number_input("배당 허용 오차 (±)", min_value=0.01, max_value=1.00, value=0.05, step=0.01, format="%.2f", key="aio_ob_tol")
         ob_venue = o2.selectbox("장소 기준", ["홈은 홈만 · 원정은 원정만", "전체 (홈+원정 통합)"], index=0, key="aio_ob_venue")
@@ -1285,8 +1448,8 @@ def render_all_in_one_report(
         "scope_label": ob_scope,
     }
 
-    if st.button(f"🚀 [{fx['home']} vs {fx['away']}] 9개 파트 올인원 리포트 생성하기", type="primary", use_container_width=True, key="btn_aio_generate"):
-        with st.spinner(f"[{fx['home']} vs {fx['away']}] 9개 전체 파트 데이터를 한 번에 수집·계산 중입니다..."):
+    if st.button(f"🚀 [{fx['home']} vs {fx['away']}] 10개 파트 올인원 리포트 생성하기", type="primary", use_container_width=True, key="btn_aio_generate"):
+        with st.spinner(f"[{fx['home']} vs {fx['away']}] 10개 전체 파트 + 당일 배당 순위 교차 검증을 생성 중입니다..."):
             bm_lookup, ov_lookup = _build_odds_lookups_cached(spreadsheet_id, tuple(overseas_bookmakers))
             logo_map = _load_drive_logo_map(LOGO_FOLDER_ID)
             df_inj = _load_injury_sheet_cached()
@@ -1296,6 +1459,18 @@ def render_all_in_one_report(
             bm_h, bm_d, bm_a = float(fx.get("bm_h", 0.0)), float(fx.get("bm_d", 0.0)), float(fx.get("bm_a", 0.0))
             ov_dict = fx.get("ov_odds_dict", {})
             hc_l, ou_l = float(fx.get("hc_line", -1.0)), float(fx.get("ou_line", 2.5))
+
+            # 당일 배당 순위 맵이 없으면 즉시 산출
+            cur_rank_map = st.session_state.get("t8_aio_rank_map")
+            if not cur_rank_map:
+                all_bms = ["배트맨"] + [b for b in overseas_bookmakers if b != "배트맨"]
+                ranked_all, _, _ = compute_round_odds_ranking(
+                    spreadsheet_id, all_bms, overseas_bookmakers,
+                    tol=SAME_ODDS_TOL, min_match_cnt=5, default_ou=2.5,
+                )
+                cur_rank_map = {(x["home"], x["away"]): x for x in ranked_all}
+                st.session_state["t8_aio_rank_map"] = cur_rank_map
+            rank_item = cur_rank_map.get((fx["home"], fx["away"]))
 
             prev_data = _build_matchup_preview_data(
                 df_filtered, df_stats, fx["home"], fx["away"],
@@ -1353,19 +1528,20 @@ def render_all_in_one_report(
                 a_uri, _ = _generate_charts_image(a_rpt, theme_mode=theme_mode)
                 a_rpt["chart_uri"] = a_uri
 
-            st.session_state["t8_aio_bundle_v2"] = {
+            st.session_state["t8_aio_bundle_v3"] = {
                 "fx": fx, "season": sel_season, "prev": prev_data, "sim": sim_data,
+                "rank_item": rank_item,
                 "so_rows": so_rows, "h_inj_split": h_inj_split, "a_inj_split": a_inj_split,
                 "h_avg_t4": h_avg_t4, "a_avg_t4": a_avg_t4,
                 "h2h_bundle": h2h_bundle, "h_rpt": h_rpt, "a_rpt": a_rpt,
             }
 
-    bundle = st.session_state.get("t8_aio_bundle_v2")
+    bundle = st.session_state.get("t8_aio_bundle_v3")
     if bundle and bundle["fx"]["home"] == fx["home"] and bundle["fx"]["away"] == fx["away"]:
         sel_parts = {
-            "exec": chk_exec, "sameodds": chk_sameodds, "preview": chk_preview,
-            "sim": chk_sim, "injury": chk_injury, "oddsband": chk_oddsband,
-            "h2h": chk_h2h, "teamavg": chk_teamavg, "scout": chk_scout,
+            "exec": chk_exec, "crossval": chk_crossval, "sameodds": chk_sameodds,
+            "preview": chk_preview, "sim": chk_sim, "injury": chk_injury,
+            "oddsband": chk_oddsband, "h2h": chk_h2h, "teamavg": chk_teamavg, "scout": chk_scout,
         }
         cnt_sel = sum(1 for v in sel_parts.values() if v)
         if cnt_sel == 0:
@@ -1380,12 +1556,12 @@ def render_all_in_one_report(
 
         st.success(
             f"✅ **{fx['home']} vs {fx['away']}** 올인원 리포트 준비 완료! "
-            f"({cnt_sel}/9개 파트 통합 · {platform_mode.split('(')[0].strip()} · {layout_mode.split('(')[0].strip()} · 면책조항 중복 0건)"
+            f"({cnt_sel}/10개 파트 통합 · {platform_mode.split('(')[0].strip()} · {layout_mode.split('(')[0].strip()} · 면책조항 중복 0건)"
         )
-        est_h = min(3200, 520 + cnt_sel * 330)
+        est_h = min(3400, 540 + cnt_sel * 320)
         render_clipboard_component(
             final_html,
-            f"t8_aio_v2_{fx['home']}_{fx['away']}_{cnt_sel}_{eff_theme}_{layout_mode[:2]}_{platform_mode[:2]}_{int(inc_disc)}",
+            f"t8_aio_v3_{fx['home']}_{fx['away']}_{cnt_sel}_{eff_theme}_{layout_mode[:2]}_{platform_mode[:2]}_{int(inc_disc)}",
             height=est_h,
             include_disclaimer=inc_disc,
             theme_mode=eff_theme,
