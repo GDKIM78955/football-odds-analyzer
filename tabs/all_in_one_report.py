@@ -9,6 +9,7 @@ from infographics import (
     render_clipboard_component,
 )
 from tabs.tab2_scanner import format_hc_label
+from tabs.tab3_analysis import get_t3_preprocessed_bm_v3
 from tabs.tab5_h2h import (
     _compute_h2h_pair_bundle,
     _generate_batch_h2h_html,
@@ -75,6 +76,26 @@ def _strip_all_disclaimers(html_str):
     )
 
 
+def _build_mobile_notice_block(theme_mode="dark", max_w="480px", naver_blog=False):
+    """모바일 최적화형 전용 상단 안내 배너 (PC 전체 데이터 확인 유도)"""
+    p = _get_palette(theme_mode, naver_blog=naver_blog)
+    bg = "#eff6ff" if naver_blog else ("#172554" if p["is_dark"] else "#eff6ff")
+    bd = "#93c5fd" if naver_blog else ("#38bdf8" if p["is_dark"] else "#60a5fa")
+    tfg = "#1e3a8a" if (naver_blog or not p["is_dark"]) else "#e0f2fe"
+    bfg = "#1e40af" if (naver_blog or not p["is_dark"]) else "#bae6fd"
+    return f"""
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family:'Malgun Gothic','Apple SD Gothic Neo',sans-serif; width:100%; max-width:{max_w}; margin:0 auto 10px auto; border-collapse:collapse; background-color:{bg}; border:1px solid {bd};">
+        <tr>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:10px 13px; text-align:left; font-size:11.5px; color:{bfg}; line-height:1.65;">
+                <div style="font-weight:800; color:{tfg}; margin-bottom:2px;">📱 모바일 최적화 요약 리포트 안내</div>
+                본 리포트는 스마트폰 화면에서 한눈에 보기 쉽게 <b>핵심 지표 위주로 압축 요약</b>된 버전입니다.<br>
+                6각형 상세 차트 · 전술/전후반 세부 지표 · 최근 5경기 상세 로그 · 결장자 전체 기록 등 <b>모든 원본 데이터는 PC 화면(PC 표준형 리포트)</b>에서 확인하실 수 있습니다.
+            </td>
+        </tr>
+    </table>
+    """
+
+
 def _build_disclaimer_block(theme_mode="dark", max_w="820px", naver_blog=False):
     """올인원 리포트 맨 하단에 1회만 부착되는 면책 조항"""
     if naver_blog:
@@ -99,40 +120,141 @@ def _build_disclaimer_block(theme_mode="dark", max_w="820px", naver_blog=False):
 
 
 # =========================================================
-# ② 동일배당(±0.03) 업체별 역대 결과표
+# ② 동일배당(±0.03) 승무패 + 핸디캡 + 언오버 적중률 동시 산출
 # =========================================================
-def _build_same_odds_rows(spreadsheet_id, overseas_bookmakers, bm_odds, ov_odds_dict, tol=0.03):
-    from tabs.tab8_scouting import _query_t3_single_bookmaker
+def _build_stats_score_lookup(df_stats):
+    """경기내용 시트에서 (날짜/시즌, 홈팀, 원정팀) -> (홈득점, 원정득점) 룩업 생성"""
+    from tabs.tab8_scouting import _norm_date, _to_float, _get_row_date
+    by_dt, by_sn, by_pair = {}, {}, {}
+    if df_stats is None or df_stats.empty:
+        return by_dt, by_sn, by_pair
+    for _, r in df_stats.iterrows():
+        hm = str(r.get("홈팀", "")).strip()
+        aw = str(r.get("원정팀", "")).strip()
+        if not hm or not aw:
+            continue
+        hg = _to_float(r.get("전반득점_홈")) + _to_float(r.get("후반득점_홈"))
+        ag = _to_float(r.get("전반득점_원")) + _to_float(r.get("후반득점_원"))
+        ndt = _norm_date(_get_row_date(r, ""))
+        sn = str(r.get("시즌", "")).strip()
+        if ndt: by_dt[(ndt, hm, aw)] = (hg, ag)
+        if sn: by_sn[(sn, hm, aw)] = (hg, ag)
+        by_pair[(hm, aw)] = (hg, ag)
+    return by_dt, by_sn, by_pair
 
+
+def _extract_score_from_matched_row(r, cols, score_lookup):
+    """동일배당 매칭 행에서 실제 스코어 (hg, ag) 안전 추출 (시트 자체 컬럼 우선 -> 경기내용 보완)"""
+    from tabs.tab8_scouting import _norm_date
+    for sc_col in ("스코어", "최종스코어", "경기스코어", "점수", "Score"):
+        if sc_col in cols:
+            m = re.search(r"(\d+)\s*[:\-]\s*(\d+)", str(r.get(sc_col, "")))
+            if m:
+                return float(m.group(1)), float(m.group(2))
+
+    h_c = next((c for c in cols if "홈팀" in c), None)
+    a_c = next((c for c in cols if "원정팀" in c), None)
+    if h_c and a_c:
+        hm, aw = str(r.get(h_c, "")).strip(), str(r.get(a_c, "")).strip()
+        dt_c = next((c for c in cols if any(k in c for k in ("경기날짜", "날짜", "Date"))), None)
+        sn_c = next((c for c in cols if "시즌" in c), None)
+        by_dt, by_sn, by_pair = score_lookup
+        if dt_c:
+            ndt = _norm_date(r.get(dt_c, ""))
+            if (ndt, hm, aw) in by_dt:
+                return by_dt[(ndt, hm, aw)]
+        if sn_c:
+            sn = str(r.get(sn_c, "")).strip()
+            if (sn, hm, aw) in by_sn:
+                return by_sn[(sn, hm, aw)]
+        if (hm, aw) in by_pair:
+            return by_pair[(hm, aw)]
+    return None
+
+
+def _query_bm_same_odds_full(bm_name, spreadsheet_id, h, d, a, hc_line, ou_line, score_lookup, tol=0.03):
+    """단일 북메이커 ±0.03 매칭: 승무패 + 핸디캡 적중 + 언오버 적중 동시 산출"""
+    if h <= 1.0 or d <= 1.0 or a <= 1.0:
+        return None
+    prep = get_t3_preprocessed_bm_v3(bm_name, spreadsheet_id)
+    if prep is None:
+        return None
+    df_work = prep["df"]
+    res_col = prep["res_col"]
+    eps = tol + 1e-6
+    cond = (
+        (df_work["H_num"] >= h - eps) & (df_work["H_num"] <= h + eps) &
+        (df_work["D_num"] >= d - eps) & (df_work["D_num"] <= d + eps) &
+        (df_work["A_num"] >= a - eps) & (df_work["A_num"] <= a + eps)
+    )
+    matched = df_work[cond]
+    n = len(matched)
+    if n == 0:
+        return None
+
+    res_c = matched[res_col].value_counts()
+    h_c, d_c, a_c = int(res_c.get("홈승", 0)), int(res_c.get("무승부", 0)), int(res_c.get("원정승", 0))
+
+    cols = list(matched.columns)
+    sc_n = hc_w = ov_c = 0
+    for _, r in matched.iterrows():
+        sc = _extract_score_from_matched_row(r, cols, score_lookup)
+        if sc is not None:
+            hg, ag = sc
+            sc_n += 1
+            if (hg + hc_line) > ag:
+                hc_w += 1
+            if (hg + ag) > ou_line:
+                ov_c += 1
+
+    return {
+        "n": n, "h_c": h_c, "d_c": d_c, "a_c": a_c,
+        "h_pct": round((h_c / n) * 100, 1),
+        "d_pct": round((d_c / n) * 100, 1),
+        "a_pct": round((a_c / n) * 100, 1),
+        "sc_n": sc_n, "hc_w": hc_w, "ov_c": ov_c,
+        "hc_pct": round((hc_w / sc_n) * 100, 1) if sc_n > 0 else None,
+        "ov_pct": round((ov_c / sc_n) * 100, 1) if sc_n > 0 else None,
+    }
+
+
+def _build_same_odds_rows(spreadsheet_id, overseas_bookmakers, bm_odds, ov_odds_dict, hc_line, ou_line, df_stats, tol=0.03):
+    score_lookup = _build_stats_score_lookup(df_stats)
     rows = []
     bm_h, bm_d, bm_a = bm_odds
-    bm_st = _query_t3_single_bookmaker("배트맨", spreadsheet_id, bm_h, bm_d, bm_a, tol=tol)
+    bm_st = _query_bm_same_odds_full("배트맨", spreadsheet_id, bm_h, bm_d, bm_a, hc_line, ou_line, score_lookup, tol=tol)
     rows.append({
         "bm": "🏢 배트맨",
         "n": bm_st["n"] if bm_st else 0,
         "h_pct": bm_st["h_pct"] if bm_st else 0.0,
         "d_pct": bm_st["d_pct"] if bm_st else 0.0,
         "a_pct": bm_st["a_pct"] if bm_st else 0.0,
+        "hc_pct": bm_st["hc_pct"] if bm_st else None,
+        "ov_pct": bm_st["ov_pct"] if bm_st else None,
         "is_bold": True, "is_accent": False,
     })
 
     ov_details = []
-    ov_n = ov_h = ov_d = ov_a = 0
+    ov_n = ov_h = ov_d = ov_a = ov_sc_n = ov_hc_w = ov_ov_c = 0
     matched_bms = 0
     for obm in overseas_bookmakers:
         o_odds = (ov_odds_dict or {}).get(obm)
         if not o_odds:
             continue
-        st_o = _query_t3_single_bookmaker(obm, spreadsheet_id, o_odds[0], o_odds[1], o_odds[2], tol=tol)
+        st_o = _query_bm_same_odds_full(obm, spreadsheet_id, o_odds[0], o_odds[1], o_odds[2], hc_line, ou_line, score_lookup, tol=tol)
         if st_o:
             matched_bms += 1
             ov_n += st_o["n"]
             ov_h += st_o["h_c"]
             ov_d += st_o["d_c"]
             ov_a += st_o["a_c"]
+            ov_sc_n += st_o["sc_n"]
+            ov_hc_w += st_o["hc_w"]
+            ov_ov_c += st_o["ov_c"]
             ov_details.append({
                 "bm": obm, "n": st_o["n"],
                 "h_pct": st_o["h_pct"], "d_pct": st_o["d_pct"], "a_pct": st_o["a_pct"],
+                "hc_pct": st_o["hc_pct"], "ov_pct": st_o["ov_pct"],
                 "is_bold": False, "is_accent": False,
             })
 
@@ -142,6 +264,8 @@ def _build_same_odds_rows(spreadsheet_id, overseas_bookmakers, bm_odds, ov_odds_
             "h_pct": round((ov_h / ov_n) * 100, 1),
             "d_pct": round((ov_d / ov_n) * 100, 1),
             "a_pct": round((ov_a / ov_n) * 100, 1),
+            "hc_pct": round((ov_hc_w / ov_sc_n) * 100, 1) if ov_sc_n > 0 else None,
+            "ov_pct": round((ov_ov_c / ov_sc_n) * 100, 1) if ov_sc_n > 0 else None,
             "is_bold": True, "is_accent": True,
         })
         ov_details.sort(key=lambda x: x["n"], reverse=True)
@@ -149,14 +273,58 @@ def _build_same_odds_rows(spreadsheet_id, overseas_bookmakers, bm_odds, ov_odds_
     else:
         rows.append({
             "bm": f"🌐 해외 {len(overseas_bookmakers)}개사 합산", "n": 0,
-            "h_pct": 0.0, "d_pct": 0.0, "a_pct": 0.0,
+            "h_pct": 0.0, "d_pct": 0.0, "a_pct": 0.0, "hc_pct": None, "ov_pct": None,
             "is_bold": True, "is_accent": True,
         })
     return rows
 
 
-def _generate_same_odds_table_html(so_rows, tol=0.03, theme_mode="dark", max_w="820px", naver_blog=False):
+def _generate_same_odds_table_html(so_rows, hc_line, ou_line, tol=0.03, theme_mode="dark", max_w="820px", naver_blog=False, is_mobile=False):
     p = _get_palette(theme_mode, naver_blog=naver_blog)
+    hc_lbl = format_hc_label(hc_line)
+
+    if is_mobile:
+        # 모바일(480px): 4열 유지 + 업체명 아래 작은 줄에 핸디/오버 병기 (가로 깨짐 0%)
+        trs = ""
+        for i, r in enumerate(so_rows):
+            bg = p["sec_bg"] if r["is_accent"] else (p["row1"] if i % 2 == 0 else p["row2"])
+            fw = "800" if r["is_bold"] else "600"
+            name_c = p["gold"] if r["is_accent"] else p["txt"]
+            if r["n"] > 0:
+                h_txt, d_txt, a_txt = f"{r['h_pct']:.1f}%", f"{r['d_pct']:.1f}%", f"{r['a_pct']:.1f}%"
+                sub_ho = ""
+                if r["hc_pct"] is not None and r["ov_pct"] is not None:
+                    sub_ho = f"<br><span style='font-size:10px; color:{p['green']}; font-weight:700;'>핸디({hc_lbl}) {r['hc_pct']:.0f}% · {ou_line}오버 {r['ov_pct']:.0f}%</span>"
+            else:
+                h_txt = d_txt = a_txt = "-"
+                sub_ho = ""
+            trs += f"""
+            <tr>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 7px; font-size:12px; font-weight:{fw}; color:{name_c}; text-align:left; border-bottom:1px solid {p['bd']};">{r['bm']} <span style="font-size:10.5px; color:{p['sub']};">({r['n']}건)</span>{sub_ho}</td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 3px; font-size:12px; font-weight:800; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd']};">{h_txt}</td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 3px; font-size:12px; font-weight:700; color:{p['gold']}; text-align:center; border-bottom:1px solid {p['bd']};">{d_txt}</td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 3px; font-size:12px; font-weight:700; color:{p['red']}; text-align:center; border-bottom:1px solid {p['bd']};">{a_txt}</td>
+            </tr>
+            """
+        return f"""
+        <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, naver_blog=naver_blog)}">
+            <tr>
+                <td colspan="4" bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:12px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
+                    <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800;">🎯 SAME ODDS HISTORY (±{tol:.2f})</div>
+                    <div style="font-size:15.5px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">동일배당 승·무·패 &amp; 핸디({hc_lbl})·언오버({ou_line})</div>
+                </td>
+            </tr>
+            <tr>
+                <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 7px; font-size:11.5px; color:{p['th_fg']}; text-align:left; border-bottom:1px solid {p['bd_str']};">업체 (표본) · 핸디/오버</th>
+                <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 3px; font-size:11.5px; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd_str']};">홈승</th>
+                <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 3px; font-size:11.5px; color:{p['gold']}; text-align:center; border-bottom:1px solid {p['bd_str']};">무승부</th>
+                <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 3px; font-size:11.5px; color:{p['red']}; text-align:center; border-bottom:1px solid {p['bd_str']};">원정승</th>
+            </tr>
+            {trs}
+        </table>
+        """
+
+    # PC 표준형(820px): 6열 풀버전 (업체 | 홈승 | 무 | 원정승 | 홈핸디 적중 | 언오버 오버)
     trs = ""
     for i, r in enumerate(so_rows):
         bg = p["sec_bg"] if r["is_accent"] else (p["row1"] if i % 2 == 0 else p["row2"])
@@ -164,30 +332,36 @@ def _generate_same_odds_table_html(so_rows, tol=0.03, theme_mode="dark", max_w="
         name_c = p["gold"] if r["is_accent"] else p["txt"]
         if r["n"] > 0:
             h_txt, d_txt, a_txt = f"{r['h_pct']:.1f}%", f"{r['d_pct']:.1f}%", f"{r['a_pct']:.1f}%"
+            hc_txt = f"{r['hc_pct']:.1f}%" if r["hc_pct"] is not None else "-"
+            ov_txt = f"{r['ov_pct']:.1f}%" if r["ov_pct"] is not None else "-"
         else:
-            h_txt = d_txt = a_txt = "-"
+            h_txt = d_txt = a_txt = hc_txt = ov_txt = "-"
         trs += f"""
         <tr>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 8px; font-size:12px; font-weight:{fw}; color:{name_c}; text-align:left; border-bottom:1px solid {p['bd']};">{r['bm']} <span style="font-size:10.5px; color:{p['sub']};">({r['n']}건)</span></td>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12.5px; font-weight:800; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd']};">{h_txt}</td>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12.5px; font-weight:700; color:{p['gold']}; text-align:center; border-bottom:1px solid {p['bd']};">{d_txt}</td>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12.5px; font-weight:700; color:{p['red']}; text-align:center; border-bottom:1px solid {p['bd']};">{a_txt}</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 10px; font-size:12.5px; font-weight:{fw}; color:{name_c}; text-align:left; border-bottom:1px solid {p['bd']};">{r['bm']} <span style="font-size:11px; color:{p['sub']};">({r['n']}건)</span></td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:800; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd']};">{h_txt}</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:700; color:{p['gold']}; text-align:center; border-bottom:1px solid {p['bd']};">{d_txt}</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:700; color:{p['red']}; text-align:center; border-bottom:1px solid {p['bd']};">{a_txt}</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:800; color:{p['green']}; text-align:center; border-bottom:1px solid {p['bd']};">{hc_txt}</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:800; color:{p['txt']}; text-align:center; border-bottom:1px solid {p['bd']};">{ov_txt}</td>
         </tr>
         """
 
     return f"""
     <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, naver_blog=naver_blog)}">
         <tr>
-            <td colspan="4" bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:12px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
-                <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800;">🎯 SAME ODDS HISTORY (±{tol:.2f})</div>
-                <div style="font-size:16px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">배트맨 &amp; 해외 북메이커 동일배당 역대 결과</div>
+            <td colspan="6" bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:13px 16px; text-align:left; border-bottom:1px solid {p['bd_str']};">
+                <div style="font-size:11.5px; color:{p['hdr_tag']}; font-weight:800;">🎯 SAME ODDS HISTORY (±{tol:.2f}) — 1X2 · HANDICAP · OVER/UNDER</div>
+                <div style="font-size:17px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">배트맨 &amp; 해외 북메이커 동일배당 역대 결과 (핸디 {hc_lbl} · 언오버 {ou_line} 포함)</div>
             </td>
         </tr>
         <tr>
-            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 8px; font-size:11.5px; color:{p['th_fg']}; text-align:left; border-bottom:1px solid {p['bd_str']};">업체 (표본)</th>
-            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 4px; font-size:11.5px; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd_str']};">홈승</th>
-            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 4px; font-size:11.5px; color:{p['gold']}; text-align:center; border-bottom:1px solid {p['bd_str']};">무승부</th>
-            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 4px; font-size:11.5px; color:{p['red']}; text-align:center; border-bottom:1px solid {p['bd_str']};">원정승</th>
+            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:8px 10px; font-size:12px; color:{p['th_fg']}; text-align:left; border-bottom:1px solid {p['bd_str']};">업체 (표본)</th>
+            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:8px 5px; font-size:12px; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd_str']};">홈승</th>
+            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:8px 5px; font-size:12px; color:{p['gold']}; text-align:center; border-bottom:1px solid {p['bd_str']};">무승부</th>
+            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:8px 5px; font-size:12px; color:{p['red']}; text-align:center; border-bottom:1px solid {p['bd_str']};">원정승</th>
+            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:8px 5px; font-size:12px; color:{p['green']}; text-align:center; border-bottom:1px solid {p['bd_str']};">홈 핸디({hc_lbl})</th>
+            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:8px 5px; font-size:12px; color:{p['th_fg']}; text-align:center; border-bottom:1px solid {p['bd_str']};">{ou_line} 오버</th>
         </tr>
         {trs}
     </table>
@@ -195,7 +369,357 @@ def _generate_same_odds_table_html(so_rows, tol=0.03, theme_mode="dark", max_w="
 
 
 # =========================================================
-# ① 모바일 / 네이버 블로그 전용 1장 핵심 요약 카드
+# ⑧ 양 팀 결장 확정 vs 결장 의심(GTD) 상세 명단 카드 (신규)
+# =========================================================
+def _extract_team_injury_split(df_inj, team_name, season_filter="전체"):
+    """부상자명단 시트에서 팀별 결장 확정 / 결장 의심(GTD) 상세 목록 분리 추출"""
+    from tabs.tab8_scouting import _norm_team_key, _to_float
+    confirmed, doubt = [], []
+    if df_inj is None or df_inj.empty or "팀명" not in df_inj.columns:
+        return confirmed, doubt
+
+    df_w = df_inj.copy()
+    if season_filter != "전체" and "시즌" in df_w.columns:
+        sub_s = df_w[df_w["시즌"].astype(str).str.strip() == str(season_filter).strip()]
+        if not sub_s.empty:
+            df_w = sub_s
+
+    target_k = _norm_team_key(team_name)
+    matched = df_w[df_w["팀명"].astype(str).apply(lambda x: _norm_team_key(x) == target_k)]
+    for _, r in matched.iterrows():
+        kr = str(r.get("선수한글명", "")).strip()
+        en = str(r.get("선수영문명", "")).strip()
+        name = kr if (kr and kr != "-" and kr.lower() != "nan") else (en or "미상")
+        pos = str(r.get("포지션", "-")).strip().upper() or "-"
+        role = str(r.get("역할", "-")).strip() or "-"
+        starts = int(_to_float(r.get("선발", 0)))
+        subs = int(_to_float(r.get("교체", 0)))
+        goals = int(_to_float(r.get("골", 0)))
+        assists = int(_to_float(r.get("도움", 0)))
+        reason = str(r.get("결장사유", r.get("사유", "부상"))).strip() or "부상"
+        note = str(r.get("특이사항", "")).strip()
+        if note.lower() == "nan" or note == "-":
+            note = ""
+
+        item = {
+            "name": name, "pos": pos, "role": role,
+            "apps": f"{starts}선발 {subs}교체",
+            "ga": f"{goals}골 {assists}도움",
+            "reason": f"{reason} ({note})" if note else reason,
+            "_imp": goals * 2 + assists * 1.5 + starts * 0.5,
+        }
+        status_txt = f"{reason} {note}".lower()
+        if any(k in status_txt for k in ("의심", "불투명", "doubt", "questionable", "gtd")):
+            doubt.append(item)
+        else:
+            confirmed.append(item)
+
+    confirmed.sort(key=lambda x: x["_imp"], reverse=True)
+    doubt.sort(key=lambda x: x["_imp"], reverse=True)
+    return confirmed, doubt
+
+
+def _generate_injury_detail_card_html(home_team, away_team, h_split_inj, a_split_inj, theme_mode="dark", max_w="820px", naver_blog=False, is_mobile=False):
+    p = _get_palette(theme_mode, naver_blog=naver_blog)
+    h_conf, h_gtd = h_split_inj
+    a_conf, a_gtd = a_split_inj
+
+    def _team_rows(t_name, side_lbl, accent_c, conf_list, gtd_list):
+        html = f"""
+        <tr>
+            <td colspan="4" bgcolor="{p['sec_bg']}" style="background-color:{p['sec_bg']}; padding:8px 12px; font-size:12.5px; font-weight:800; color:{accent_c}; text-align:left; border-top:1px solid {p['bd_str']}; border-bottom:1px solid {p['bd_str']};">
+                {side_lbl} {t_name} — 결장 확정 {len(conf_list)}명 · 의심(GTD) {len(gtd_list)}명
+            </td>
+        </tr>
+        """
+        if not conf_list and not gtd_list:
+            html += f"""
+            <tr>
+                <td colspan="4" bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:9px 12px; font-size:12px; color:{p['green']}; font-weight:700; text-align:center; border-bottom:1px solid {p['bd']};">
+                    ✅ 등록된 부상 및 징계 결장자 없음 (정상 전력)
+                </td>
+            </tr>
+            """
+            return html
+
+        rows_data = [("🔴 확정", p["red"], x) for x in conf_list] + [("🟡 의심", p["gold"], x) for x in gtd_list]
+        if is_mobile:
+            rows_data = rows_data[:6]
+        for idx, (st_lbl, st_c, x) in enumerate(rows_data):
+            bg = p["row1"] if idx % 2 == 0 else p["row2"]
+            html += f"""
+            <tr>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 6px; font-size:11.5px; font-weight:800; color:{st_c}; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{st_lbl}</td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 7px; font-size:12px; font-weight:800; color:{p['txt']}; text-align:left; border-bottom:1px solid {p['bd']};">{x['name']} <span style="font-size:10.5px; color:{p['sub']};">({x['pos']}·{x['role']})</span></td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 5px; font-size:11.5px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{x['apps']}<br><b>{x['ga']}</b></td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 6px; font-size:11.5px; color:{st_c}; font-weight:700; text-align:center; border-bottom:1px solid {p['bd']};">{x['reason']}</td>
+            </tr>
+            """
+        return html
+
+    return f"""
+    <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, naver_blog=naver_blog)}">
+        <tr>
+            <td colspan="4" bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:12px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
+                <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800;">🚑 INJURY &amp; SUSPENSION REPORT</div>
+                <div style="font-size:16px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">{home_team} vs {away_team} — 결장 확정 · 의심(GTD) 상세 명단</div>
+            </td>
+        </tr>
+        <tr>
+            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 5px; font-size:11.5px; color:{p['th_fg']}; text-align:center; width:15%;">구분</th>
+            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 7px; font-size:11.5px; color:{p['th_fg']}; text-align:left; width:35%;">선수명 (포지션·역할)</th>
+            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 5px; font-size:11.5px; color:{p['th_fg']}; text-align:center; width:25%;">시즌 기록</th>
+            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 6px; font-size:11.5px; color:{p['th_fg']}; text-align:center; width:25%;">결장 사유</th>
+        </tr>
+        {_team_rows(home_team, "🏠 홈", p["blue"], h_conf, h_gtd)}
+        {_team_rows(away_team, "🚗 원정", p["red"], a_conf, a_gtd)}
+    </table>
+    """
+# ==================== PART 1 끝 (엔터 1번 후 PART 2 붙여넣기) ====================
+# ==================== PART 2 시작 ====================
+import numpy as np
+
+
+# =========================================================
+# ⑨ 팀별 세부 경기내용 평균 (4번 탭: 7대 지표 · 포메이션 · 전후반 득점)
+# =========================================================
+def _compute_team_avg_stats_t4(df_filtered, team_name, season_label, league_label):
+    """4번 탭과 동일하게 특정 팀의 홈/원정/전체 7대 지표 평균 · 포메이션 · 전후반 득점 산출"""
+    from tabs.tab8_scouting import _to_float
+
+    if df_filtered is None or df_filtered.empty:
+        return None
+
+    h_rows, a_rows = [], []
+    for _, r in df_filtered.iterrows():
+        hm = str(r.get("홈팀", "")).strip()
+        aw = str(r.get("원정팀", "")).strip()
+        if hm != team_name and aw != team_name:
+            continue
+        is_h = (hm == team_name)
+        suf = "홈" if is_h else "원"
+        g1 = _to_float(r.get(f"전반득점_{suf}", 0))
+        g2 = _to_float(r.get(f"후반득점_{suf}", 0))
+        item = {
+            "g1": g1, "g2": g2, "gt": g1 + g2,
+            "poss": _to_float(r.get(f"점유율_{suf}", 0)),
+            "sot": _to_float(r.get(f"유효슈팅_{suf}", 0)),
+            "pass": _to_float(r.get(f"패스성공률_{suf}", 0)),
+            "yc": _to_float(r.get(f"경고_{suf}", 0)),
+            "rc": _to_float(r.get(f"퇴장_{suf}", 0)),
+            "xg": _to_float(r.get(f"xG_{suf}", 0)),
+            "ratio": _to_float(r.get(f"유효슈팅비율_{suf}", 0)),
+            "tac": str(r.get(f"전술_{suf}", "")).strip(),
+        }
+        if is_h:
+            h_rows.append(item)
+        else:
+            a_rows.append(item)
+
+    all_rows = h_rows + a_rows
+    n_all, n_h, n_a = len(all_rows), len(h_rows), len(a_rows)
+    if n_all == 0:
+        return None
+
+    def _avg(lst, key, dec=2):
+        vals = [x[key] for x in lst]
+        return round(float(np.mean(vals)), dec) if vals else 0.0
+
+    metrics = [
+        ("점유율 (%)", f"{_avg(h_rows, 'poss')}%", f"{_avg(a_rows, 'poss')}%", f"{_avg(all_rows, 'poss')}%"),
+        ("유효슈팅 (회)", f"{_avg(h_rows, 'sot')}", f"{_avg(a_rows, 'sot')}", f"{_avg(all_rows, 'sot')}"),
+        ("패스성공률 (%)", f"{_avg(h_rows, 'pass')}%", f"{_avg(a_rows, 'pass')}%", f"{_avg(all_rows, 'pass')}%"),
+        ("경고 (회)", f"{_avg(h_rows, 'yc')}", f"{_avg(a_rows, 'yc')}", f"{_avg(all_rows, 'yc')}"),
+        ("퇴장 (회)", f"{_avg(h_rows, 'rc')}", f"{_avg(a_rows, 'rc')}", f"{_avg(all_rows, 'rc')}"),
+        ("xG (기대득점)", f"{_avg(h_rows, 'xg')}", f"{_avg(a_rows, 'xg')}", f"{_avg(all_rows, 'xg')}"),
+        ("유효슈팅비율 (%)", f"{_avg(h_rows, 'ratio')}%", f"{_avg(a_rows, 'ratio')}%", f"{_avg(all_rows, 'ratio')}%"),
+    ]
+
+    tac_all = Counter(x["tac"] for x in all_rows if x["tac"] and x["tac"] != "-")
+    tac_h = Counter(x["tac"] for x in h_rows if x["tac"] and x["tac"] != "-")
+    tac_a = Counter(x["tac"] for x in a_rows if x["tac"] and x["tac"] != "-")
+    tactics = []
+    for t_nm, cnt in tac_all.most_common(5):
+        tactics.append({
+            "tac": t_nm,
+            "all": f"{cnt}회 ({round((cnt / n_all) * 100, 1)}%)",
+            "h": f"{tac_h.get(t_nm, 0)}회",
+            "a": f"{tac_a.get(t_nm, 0)}회",
+        })
+
+    goals = [
+        ("홈 (평균)", _avg(h_rows, "g1"), _avg(h_rows, "g2"), _avg(h_rows, "gt")),
+        ("원정 (평균)", _avg(a_rows, "g1"), _avg(a_rows, "g2"), _avg(a_rows, "gt")),
+        ("시즌 전체 평균", _avg(all_rows, "g1"), _avg(all_rows, "g2"), _avg(all_rows, "gt")),
+    ]
+
+    return {
+        "team": team_name, "season": season_label, "league": league_label,
+        "n_all": n_all, "n_h": n_h, "n_a": n_a,
+        "avg_gt": _avg(all_rows, "gt"), "avg_g1": _avg(all_rows, "g1"), "avg_g2": _avg(all_rows, "g2"),
+        "avg_xg": _avg(all_rows, "xg"), "avg_poss": _avg(all_rows, "poss"),
+        "avg_sot": _avg(all_rows, "sot"), "avg_pass": _avg(all_rows, "pass"),
+        "main_tac": tactics[0]["tac"] if tactics else "-",
+        "metrics": metrics, "tactics": tactics, "goals": goals,
+    }
+
+
+def _generate_team_avg_stats_card_html(h_avg, a_avg, league_label, date_label, theme_mode="dark", max_w="820px", naver_blog=False, is_mobile=False):
+    """⑨ 4번 탭 팀별 세부 경기내용 비교 + PC 상세(7대 지표/포메이션/전후반 득점) 카드"""
+    p = _get_palette(theme_mode, naver_blog=naver_blog)
+    if not h_avg and not a_avg:
+        return ""
+
+    if is_mobile:
+        # 모바일(480px): 양 팀 핵심 세부 지표 1장 압축 비교
+        rows_html = ""
+        for side, col, st_o, bg in [("🏠 홈", p["blue"], h_avg, p["row1"]), ("🚗 원정", p["red"], a_avg, p["row2"])]:
+            if not st_o:
+                continue
+            rows_html += f"""
+            <tr>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:10px 13px; font-size:12px; color:{p['body']}; line-height:1.8; text-align:left; border-bottom:1px solid {p['bd']};">
+                    <div style="font-weight:900; color:{col}; font-size:13px; margin-bottom:2px;">{side} {st_o['team']} <span style="font-size:11px; color:{p['sub']};">({st_o['n_all']}전 · 홈{st_o['n_h']}/원{st_o['n_a']})</span></div>
+                    • 평균득점: <b>{st_o['avg_gt']}골</b> (전 {st_o['avg_g1']} / 후 {st_o['avg_g2']}) · 평균 xG <b>{st_o['avg_xg']}</b><br>
+                    • 점유율 <b>{st_o['avg_poss']}%</b> · 유효슈팅 <b>{st_o['avg_sot']}회</b> · 패스 <b>{st_o['avg_pass']}%</b> · 주력 <b>{st_o['main_tac']}</b>
+                </td>
+            </tr>
+            """
+        return f"""
+        <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, naver_blog=naver_blog)}">
+            <tr>
+                <td bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:12px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
+                    <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800;">📈 MATCHUP TEAM AVERAGE STATS</div>
+                    <div style="font-size:15.5px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">양 팀 세부 경기내용 평균 비교</div>
+                </td>
+            </tr>
+            {rows_html}
+        </table>
+        """
+
+    # PC 표준형(820px): 1) 양 팀 비교 요약표 + 2) 홈팀 상세(7대 지표/포메이션/전후반) + 3) 원정팀 상세
+    sum_trs = ""
+    for side, col, st_o, bg in [("🏠 홈", p["blue"], h_avg, p["row1"]), ("🚗 원정", p["red"], a_avg, p["row2"])]:
+        if not st_o:
+            continue
+        sum_trs += f"""
+        <tr>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 6px; font-size:12px; font-weight:800; color:{col}; text-align:center; border-bottom:1px solid {p['bd']};">{side}</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 8px; font-size:12.5px; font-weight:800; color:{p['txt']}; text-align:left; border-bottom:1px solid {p['bd']};">{st_o['team']}<br><span style="font-size:10.5px; color:{p['sub']};">{st_o['n_all']}전 (홈{st_o['n_h']}/원{st_o['n_a']})</span></td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:800; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd']};">{st_o['avg_gt']}골<br><span style="font-size:10.5px; color:{p['sub']};">({st_o['avg_g1']} / {st_o['avg_g2']})</span></td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:800; color:{p['green']}; text-align:center; border-bottom:1px solid {p['bd']};">{st_o['avg_xg']}</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{st_o['avg_poss']}%</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{st_o['avg_sot']}회</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{st_o['avg_pass']}%</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12px; font-weight:800; color:{p['txt']}; text-align:center; border-bottom:1px solid {p['bd']};">{st_o['main_tac']}</td>
+        </tr>
+        """
+
+    hm_n = h_avg["team"] if h_avg else "-"
+    aw_n = a_avg["team"] if a_avg else "-"
+    sum_table = f"""
+    <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, naver_blog=naver_blog)}">
+        <tr>
+            <td colspan="8" bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:13px 16px; text-align:left; border-bottom:1px solid {p['bd_str']};">
+                <div style="font-size:11.5px; color:{p['hdr_tag']}; font-weight:800;">📈 MATCHUP TEAM AVERAGE STATS ({league_label} · {date_label})</div>
+                <div style="font-size:17px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">{hm_n} vs {aw_n} — 양 팀 세부 경기내용 평균 비교</div>
+            </td>
+        </tr>
+        <tr>
+            <th bgcolor="{p['th_bg']}" style="padding:7px 5px; font-size:11.5px; color:{p['th_fg']}; text-align:center;">구분</th>
+            <th bgcolor="{p['th_bg']}" style="padding:7px 8px; font-size:11.5px; color:{p['th_fg']}; text-align:left;">팀명 (표본)</th>
+            <th bgcolor="{p['th_bg']}" style="padding:7px 5px; font-size:11.5px; color:{p['th_fg']}; text-align:center;">평균득점(전/후)</th>
+            <th bgcolor="{p['th_bg']}" style="padding:7px 5px; font-size:11.5px; color:{p['th_fg']}; text-align:center;">평균 xG</th>
+            <th bgcolor="{p['th_bg']}" style="padding:7px 5px; font-size:11.5px; color:{p['th_fg']}; text-align:center;">점유율</th>
+            <th bgcolor="{p['th_bg']}" style="padding:7px 5px; font-size:11.5px; color:{p['th_fg']}; text-align:center;">유효슈팅</th>
+            <th bgcolor="{p['th_bg']}" style="padding:7px 5px; font-size:11.5px; color:{p['th_fg']}; text-align:center;">패스성공</th>
+            <th bgcolor="{p['th_bg']}" style="padding:7px 5px; font-size:11.5px; color:{p['th_fg']}; text-align:center;">주력전술</th>
+        </tr>
+        {sum_trs}
+    </table>
+    """
+
+    def _single_team_detail_tbl(st_o, side_tag, accent_c):
+        if not st_o:
+            return ""
+        m_trs = ""
+        for idx, (lbl, hv, av, tv) in enumerate(st_o["metrics"]):
+            bg = p["row1"] if idx % 2 == 0 else p["row2"]
+            m_trs += f"""
+            <tr>
+                <td bgcolor="{bg}" style="padding:6px 8px; font-size:12px; font-weight:700; color:{p['txt']}; text-align:center; border-bottom:1px solid {p['bd']};">{lbl}</td>
+                <td bgcolor="{bg}" style="padding:6px 6px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{hv}</td>
+                <td bgcolor="{bg}" style="padding:6px 6px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{av}</td>
+                <td bgcolor="{bg}" style="padding:6px 6px; font-size:12px; font-weight:800; color:{accent_c}; text-align:center; border-bottom:1px solid {p['bd']};">{tv}</td>
+            </tr>
+            """
+        t_trs = ""
+        for idx, tc in enumerate(st_o["tactics"]):
+            bg = p["row1"] if idx % 2 == 0 else p["row2"]
+            t_trs += f"""
+            <tr>
+                <td bgcolor="{bg}" style="padding:6px 8px; font-size:12px; font-weight:800; color:{p['txt']}; text-align:center; border-bottom:1px solid {p['bd']};">{tc['tac']}</td>
+                <td bgcolor="{bg}" style="padding:6px 6px; font-size:12px; font-weight:800; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd']};">{tc['all']}</td>
+                <td bgcolor="{bg}" style="padding:6px 6px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{tc['h']}</td>
+                <td bgcolor="{bg}" style="padding:6px 6px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{tc['a']}</td>
+            </tr>
+            """
+        g_trs = ""
+        for idx, (glbl, g1, g2, gt) in enumerate(st_o["goals"]):
+            bg = p["row1"] if idx % 2 == 0 else p["row2"]
+            g_trs += f"""
+            <tr>
+                <td bgcolor="{bg}" style="padding:6px 8px; font-size:12px; font-weight:700; color:{p['txt']}; text-align:center; border-bottom:1px solid {p['bd']};">{glbl}</td>
+                <td bgcolor="{bg}" style="padding:6px 6px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{g1}</td>
+                <td bgcolor="{bg}" style="padding:6px 6px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{g2}</td>
+                <td bgcolor="{bg}" style="padding:6px 6px; font-size:12px; font-weight:800; color:{accent_c}; text-align:center; border-bottom:1px solid {p['bd']};">{gt}</td>
+            </tr>
+            """
+        return f"""
+        <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, naver_blog=naver_blog)}">
+            <tr>
+                <td colspan="4" bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:11px 16px; text-align:left; border-bottom:1px solid {p['bd_str']};">
+                    <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800;">{side_tag} TEAM PERFORMANCE STATS ({st_o['season']} · {st_o['league']})</div>
+                    <div style="font-size:16px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">[{st_o['team']}] 시즌 지표 종합 (총 {st_o['n_all']}경기: 홈 {st_o['n_h']} / 원정 {st_o['n_a']})</div>
+                </td>
+            </tr>
+            <tr><td colspan="4" bgcolor="{p['sec_bg']}" style="padding:7px 14px; font-size:12.5px; font-weight:800; color:{p['sec_fg']}; text-align:left;">📊 주요 세부 경기 지표 평균</td></tr>
+            <tr>
+                <th bgcolor="{p['th_bg']}" style="padding:6px; font-size:11.5px; color:{p['th_fg']}; text-align:center;">구분</th>
+                <th bgcolor="{p['th_bg']}" style="padding:6px; font-size:11.5px; color:{p['blue']}; text-align:center;">홈 (Home)</th>
+                <th bgcolor="{p['th_bg']}" style="padding:6px; font-size:11.5px; color:{p['red']}; text-align:center;">원정 (Away)</th>
+                <th bgcolor="{p['th_bg']}" style="padding:6px; font-size:11.5px; color:{p['th_fg']}; text-align:center;">시즌 전체 평균</th>
+            </tr>
+            {m_trs}
+            <tr><td colspan="4" bgcolor="{p['sec_bg']}" style="padding:7px 14px; font-size:12.5px; font-weight:800; color:{p['sec_fg']}; text-align:left;">♟️ 팀 전술(포메이션) 사용 비율</td></tr>
+            <tr>
+                <th bgcolor="{p['th_bg']}" style="padding:6px; font-size:11.5px; color:{p['th_fg']}; text-align:center;">포메이션</th>
+                <th bgcolor="{p['th_bg']}" style="padding:6px; font-size:11.5px; color:{p['th_fg']}; text-align:center;">전체 사용(비율)</th>
+                <th bgcolor="{p['th_bg']}" style="padding:6px; font-size:11.5px; color:{p['blue']}; text-align:center;">홈 경기</th>
+                <th bgcolor="{p['th_bg']}" style="padding:6px; font-size:11.5px; color:{p['red']}; text-align:center;">원정 경기</th>
+            </tr>
+            {t_trs}
+            <tr><td colspan="4" bgcolor="{p['sec_bg']}" style="padding:7px 14px; font-size:12.5px; font-weight:800; color:{p['sec_fg']}; text-align:left;">⚽ 경기당 평균 득점 통계</td></tr>
+            <tr>
+                <th bgcolor="{p['th_bg']}" style="padding:6px; font-size:11.5px; color:{p['th_fg']}; text-align:center;">구분</th>
+                <th bgcolor="{p['th_bg']}" style="padding:6px; font-size:11.5px; color:{p['th_fg']}; text-align:center;">전반 평균</th>
+                <th bgcolor="{p['th_bg']}" style="padding:6px; font-size:11.5px; color:{p['th_fg']}; text-align:center;">후반 평균</th>
+                <th bgcolor="{p['th_bg']}" style="padding:6px; font-size:11.5px; color:{p['th_fg']}; text-align:center;">합계 평균</th>
+            </tr>
+            {g_trs}
+        </table>
+        """
+
+    parts = [sum_table]
+    if h_avg:
+        parts.append(_single_team_detail_tbl(h_avg, "🏠 홈팀", p["blue"]))
+    if a_avg:
+        parts.append(_single_team_detail_tbl(a_avg, "🚗 원정팀", p["red"]))
+    return "\n<br>\n".join(parts)
+
+
+# =========================================================
+# ①·③·④·⑤·⑥·⑦ 모바일 / 네이버 블로그 전용 컴팩트 카드들
 # =========================================================
 def _generate_compact_exec_html(prev, sim, theme_mode="dark", max_w="480px", naver_blog=False):
     from tabs.tab8_scouting import GRADE_FORMULA_DESC
@@ -284,9 +808,6 @@ def _generate_compact_exec_html(prev, sim, theme_mode="dark", max_w="480px", nav
     """
 
 
-# =========================================================
-# ③~⑦ 모바일 / 네이버 블로그 전용 컴팩트 카드들
-# =========================================================
 def _generate_compact_preview_html(prev, theme_mode="dark", max_w="480px", naver_blog=False):
     p = _get_palette(theme_mode, naver_blog=naver_blog)
     hs, as_ = prev["h_split"], prev["a_split"]
@@ -453,8 +974,8 @@ def _generate_compact_scout_html(h_rpt, a_rpt, theme_mode="dark", max_w="480px",
         {rows}
     </table>
     """
-# ==================== PART 1 끝 (엔터 1번 후 PART 2 붙여넣기) ====================
-# ==================== PART 2 시작 ====================
+# ==================== PART 2 끝 (엔터 1번 후 PART 3 붙여넣기) ====================
+# ==================== PART 3 시작 ====================
 
 def _assemble_all_in_one_html(
     bundle,
@@ -468,7 +989,7 @@ def _assemble_all_in_one_html(
     df_filtered,
     bm_lookup,
 ):
-    """체크된 파트 + 플랫폼(네이버 카페/네이버 블로그/구글 블로그) + 화면폭(모바일/PC)에 맞춰 HTML 조립"""
+    """체크된 9개 파트 + 플랫폼(네이버 카페/블로그/구글) + 화면폭(모바일/PC)에 맞춰 HTML 조립"""
     from tabs.tab8_scouting import (
         SAME_ODDS_TOL,
         _compute_team_custom_odds_band_stats,
@@ -492,13 +1013,20 @@ def _assemble_all_in_one_html(
     prev = bundle["prev"]
     sim = bundle["sim"]
     so_rows = bundle["so_rows"]
+    h_inj_split = bundle["h_inj_split"]
+    a_inj_split = bundle["a_inj_split"]
+    h_avg_t4 = bundle["h_avg_t4"]
+    a_avg_t4 = bundle["a_avg_t4"]
     h2h_bundle = bundle["h2h_bundle"]
     h_rpt = bundle["h_rpt"]
     a_rpt = bundle["a_rpt"]
-    fx = bundle["fx"]
     sn_lbl = bundle["season"]
 
     blocks = []
+
+    # 📱 모바일 최적화형 전용 상단 안내 배너 (PC 전체 데이터 확인 유도)
+    if is_mobile:
+        blocks.append(_build_mobile_notice_block(theme_mode=eff_theme, max_w=max_w, naver_blog=is_naver_blog))
 
     # ① 1장 핵심 요약 & 컨센서스
     if sel_parts["exec"]:
@@ -507,9 +1035,15 @@ def _assemble_all_in_one_html(
         else:
             blocks.append(generate_naver_executive_summary_card(prev, sim, theme_mode=eff_theme, include_disclaimer=False))
 
-    # ② 동일배당(±0.03) 업체별 표
+    # ② 동일배당(±0.03) 승무패 + 핸디캡 + 언오버 표
     if sel_parts["sameodds"]:
-        blocks.append(_generate_same_odds_table_html(so_rows, tol=SAME_ODDS_TOL, theme_mode=eff_theme, max_w=max_w, naver_blog=is_naver_blog))
+        blocks.append(
+            _generate_same_odds_table_html(
+                so_rows, prev["hc_line"], prev["ou_line"],
+                tol=SAME_ODDS_TOL, theme_mode=eff_theme, max_w=max_w,
+                naver_blog=is_naver_blog, is_mobile=is_mobile,
+            )
+        )
 
     # ③ 1:1 매치 프리뷰
     if sel_parts["preview"]:
@@ -526,6 +1060,15 @@ def _assemble_all_in_one_html(
         else:
             s_html = generate_naver_simulation_infographic(prev, sim, theme_mode=eff_theme, include_disclaimer=False)
             blocks.append(_strip_all_disclaimers(s_html))
+
+    # ⑧ 결장 확정 vs 결장 의심(GTD) 상세 명단
+    if sel_parts["injury"]:
+        blocks.append(
+            _generate_injury_detail_card_html(
+                prev["home"], prev["away"], h_inj_split, a_inj_split,
+                theme_mode=eff_theme, max_w=max_w, naver_blog=is_naver_blog, is_mobile=is_mobile,
+            )
+        )
 
     # ⑤ 오늘 설정 배당대 맞춤 전적
     if sel_parts["oddsband"]:
@@ -577,6 +1120,15 @@ def _assemble_all_in_one_html(
                 )
                 blocks.append(_strip_all_disclaimers(fl_html))
 
+    # ⑨ 팀별 세부 경기내용 평균 (4번 탭: 7대 지표 · 포메이션 · 전후반 득점)
+    if sel_parts["teamavg"] and (h_avg_t4 or a_avg_t4):
+        blocks.append(
+            _generate_team_avg_stats_card_html(
+                h_avg_t4, a_avg_t4, prev["league"], prev["date"],
+                theme_mode=eff_theme, max_w=max_w, naver_blog=is_naver_blog, is_mobile=is_mobile,
+            )
+        )
+
     # ⑦ 홈/원정 팀 상세 스카우팅
     if sel_parts["scout"] and (h_rpt or a_rpt):
         if use_compact:
@@ -598,7 +1150,7 @@ def _assemble_all_in_one_html(
             if a_rpt:
                 blocks.append(_strip_all_disclaimers(generate_naver_scouting_infographic(a_rpt, theme_mode=eff_theme, cafe_mode=cafe_mode_flag, include_disclaimer=False)))
 
-    if not blocks:
+    if not blocks or (is_mobile and len(blocks) == 1):
         return "", eff_theme
 
     # 하단 면책 조항 1회만 부착
@@ -618,7 +1170,7 @@ def render_all_in_one_report(
     theme_mode,
     inc_disc,
 ):
-    """[8번 탭 신규 메뉴] 라운드스캔 경기 1개 선택 -> 7개 파트 체크박스 통합 올인원 리포트 빌더"""
+    """[8번 탭 신규 메뉴] 라운드스캔 경기 1개 선택 -> 9개 파트 체크박스 통합 올인원 리포트 빌더"""
     from tabs.tab8_scouting import (
         LOGO_FOLDER_ID,
         SAME_ODDS_TOL,
@@ -634,8 +1186,8 @@ def render_all_in_one_report(
         _generate_charts_image,
     )
 
-    st.markdown("### 📦 올인원 경기 리포트 (라운드스캔 1경기 → 전체 파트 원클릭 통합)")
-    st.caption("여러 탭을 돌아다닐 필요 없이 라운드스캔에서 경기 1개만 고르면 7개 파트가 한 번에 모여 중복 면책조항 없이 복사됩니다.")
+    st.markdown("### 📦 올인원 경기 리포트 (라운드스캔 1경기 → 9개 전체 파트 원클릭 통합)")
+    st.caption("3·4·5·8번 탭과 부상자 명단까지 한 곳에 모아 중복 면책조항 없이 한 번에 복사합니다. PC 표준형은 전체 상세 풀버전, 모바일 최적화형은 핵심 요약 + PC 안내 배너가 포함됩니다.")
 
     if st.button("📡 '라운드스캔' 시트 경기 목록 불러오기", type="primary", use_container_width=True, key="btn_aio_load_rs"):
         with st.spinner("라운드스캔 시트에서 등록된 경기를 불러오는 중입니다..."):
@@ -665,7 +1217,6 @@ def render_all_in_one_report(
     )
     fx = fixtures[sel_idx]
 
-    # 출력 플랫폼 & 화면 폭 선택
     c_p1, c_p2 = st.columns([1.6, 1.4])
     platform_mode = c_p1.radio(
         "📤 출력 플랫폼 (네이버 버전 로고·차트 자동 제외)",
@@ -680,42 +1231,47 @@ def render_all_in_one_report(
     layout_mode = c_p2.radio(
         "📐 화면 폭 레이아웃",
         [
-            "📱 모바일 최적화형 (480px · 폰 화면 1~4열 압축)",
-            "💻 PC 표준형 (820px · 상세 풀버전)",
+            "📱 모바일 최적화형 (480px · 핵심 요약 + PC 안내 포함)",
+            "💻 PC 표준형 (820px · 9개 파트 전체 풀버전)",
         ],
-        index=0,
+        index=1,
         key="aio_layout_mode",
     )
 
-    # 7개 파트 체크박스 + 프리셋 버튼
-    st.markdown("##### ☑️ 포함할 분석 파트 선택 (체크한 항목만 하나의 리포트로 합쳐집니다)")
-    pr1, pr2, _ = st.columns([1.1, 1.0, 2.0])
+    st.markdown("##### ☑️ 포함할 분석 파트 선택 (9개 전체 파트 자유 조합)")
+    pr1, pr2, _ = st.columns([1.2, 1.1, 1.8])
     if pr1.button("⚡ 모바일 1분 추천 조합", use_container_width=True, key="btn_aio_preset_fast"):
         st.session_state["aio_chk_exec"] = True
         st.session_state["aio_chk_sameodds"] = True
         st.session_state["aio_chk_preview"] = False
         st.session_state["aio_chk_sim"] = True
+        st.session_state["aio_chk_injury"] = True
         st.session_state["aio_chk_oddsband"] = False
         st.session_state["aio_chk_h2h"] = True
+        st.session_state["aio_chk_teamavg"] = False
         st.session_state["aio_chk_scout"] = False
         st.rerun()
-    if pr2.button("📦 7개 전체 선택", use_container_width=True, key="btn_aio_preset_all"):
-        for k in ["exec", "sameodds", "preview", "sim", "oddsband", "h2h", "scout"]:
+    if pr2.button("📦 9개 전체 선택 (PC 풀버전)", use_container_width=True, key="btn_aio_preset_all"):
+        for k in ["exec", "sameodds", "preview", "sim", "injury", "oddsband", "h2h", "teamavg", "scout"]:
             st.session_state[f"aio_chk_{k}"] = True
         st.rerun()
 
-    k1, k2, k3, k4 = st.columns(4)
+    k1, k2, k3 = st.columns(3)
     chk_exec = k1.checkbox("① ⚡ 1장 핵심 요약", value=True, key="aio_chk_exec")
-    chk_sameodds = k2.checkbox("② 🎯 동일배당(±0.03) 표", value=True, key="aio_chk_sameodds")
+    chk_sameodds = k2.checkbox("② 🎯 동일배당(승무패·핸디·오버)", value=True, key="aio_chk_sameodds")
     chk_preview = k3.checkbox("③ ⚔️ 1:1 매치 프리뷰", value=True, key="aio_chk_preview")
+
+    k4, k5, k6 = st.columns(3)
     chk_sim = k4.checkbox("④ 🎮 부상자 10,000회 시뮬", value=True, key="aio_chk_sim")
+    chk_injury = k5.checkbox("⑤ 🚑 결장 확정·의심(GTD) 명단", value=True, key="aio_chk_injury")
+    chk_oddsband = k6.checkbox("⑥ 📊 오늘 배당대 맞춤 전적", value=True, key="aio_chk_oddsband")
 
-    k5, k6, k7, _ = st.columns(4)
-    chk_oddsband = k5.checkbox("⑤ 📊 오늘 배당대 맞춤 전적", value=True, key="aio_chk_oddsband")
-    chk_h2h = k6.checkbox("⑥ 🔄 역대 맞대결 & 1차전", value=True, key="aio_chk_h2h")
-    chk_scout = k7.checkbox("⑦ 📋 양 팀 상세 스카우팅", value=False, key="aio_chk_scout")
+    k7, k8, k9 = st.columns(3)
+    chk_h2h = k7.checkbox("⑦ 🔄 역대 맞대결 & 1차전", value=True, key="aio_chk_h2h")
+    chk_teamavg = k8.checkbox("⑧ 📈 팀별 세부 경기내용 평균(4번탭)", value=True, key="aio_chk_teamavg")
+    chk_scout = k9.checkbox("⑨ 📋 양 팀 종합 스카우팅", value=True, key="aio_chk_scout")
 
-    with st.expander("⚙️ ⑤ 배당대 맞춤 전적 세부 설정 (기본 ±0.05 · 역대 누적)", expanded=False):
+    with st.expander("⚙️ ⑥ 배당대 맞춤 전적 세부 설정 (기본 ±0.05 · 역대 누적)", expanded=False):
         o1, o2, o3 = st.columns(3)
         ob_tol = o1.number_input("배당 허용 오차 (±)", min_value=0.01, max_value=1.00, value=0.05, step=0.01, format="%.2f", key="aio_ob_tol")
         ob_venue = o2.selectbox("장소 기준", ["홈은 홈만 · 원정은 원정만", "전체 (홈+원정 통합)"], index=0, key="aio_ob_venue")
@@ -729,8 +1285,8 @@ def render_all_in_one_report(
         "scope_label": ob_scope,
     }
 
-    if st.button(f"🚀 [{fx['home']} vs {fx['away']}] 올인원 경기 리포트 생성하기", type="primary", use_container_width=True, key="btn_aio_generate"):
-        with st.spinner(f"[{fx['home']} vs {fx['away']}] 7개 파트 데이터를 한 번에 수집·분석 중입니다..."):
+    if st.button(f"🚀 [{fx['home']} vs {fx['away']}] 9개 파트 올인원 리포트 생성하기", type="primary", use_container_width=True, key="btn_aio_generate"):
+        with st.spinner(f"[{fx['home']} vs {fx['away']}] 9개 전체 파트 데이터를 한 번에 수집·계산 중입니다..."):
             bm_lookup, ov_lookup = _build_odds_lookups_cached(spreadsheet_id, tuple(overseas_bookmakers))
             logo_map = _load_drive_logo_map(LOGO_FOLDER_ID)
             df_inj = _load_injury_sheet_cached()
@@ -758,10 +1314,13 @@ def render_all_in_one_report(
                 h_inj, a_inj, ou_line=ou_l, hc_line=hc_l,
             )
 
+            h_inj_split = _extract_team_injury_split(df_inj, fx["home"], sel_season)
+            a_inj_split = _extract_team_injury_split(df_inj, fx["away"], sel_season)
+
             so_rows = _build_same_odds_rows(
                 spreadsheet_id, overseas_bookmakers,
                 (prev_data["bm_h"], prev_data["bm_d"], prev_data["bm_a"]),
-                ov_dict, tol=SAME_ODDS_TOL,
+                ov_dict, hc_l, ou_l, df_stats, tol=SAME_ODDS_TOL,
             )
 
             latest_sn = sel_season
@@ -772,6 +1331,9 @@ def render_all_in_one_report(
             h2h_bundle = _compute_h2h_pair_bundle(df_stats, fx["home"], fx["away"], target_season=latest_sn, target_league=lg_lbl)
             if h2h_bundle:
                 h2h_bundle["flat"]["리그"] = lg_lbl
+
+            h_avg_t4 = _compute_team_avg_stats_t4(df_filtered, fx["home"], sel_season, lg_lbl)
+            a_avg_t4 = _compute_team_avg_stats_t4(df_filtered, fx["away"], sel_season, lg_lbl)
 
             h_rpt = _compute_single_team_scouting_report(
                 df_filtered, df_stats, fx["home"], sel_season, lg_lbl,
@@ -793,14 +1355,17 @@ def render_all_in_one_report(
 
             st.session_state["t8_aio_bundle"] = {
                 "fx": fx, "season": sel_season, "prev": prev_data, "sim": sim_data,
-                "so_rows": so_rows, "h2h_bundle": h2h_bundle, "h_rpt": h_rpt, "a_rpt": a_rpt,
+                "so_rows": so_rows, "h_inj_split": h_inj_split, "a_inj_split": a_inj_split,
+                "h_avg_t4": h_avg_t4, "a_avg_t4": a_avg_t4,
+                "h2h_bundle": h2h_bundle, "h_rpt": h_rpt, "a_rpt": a_rpt,
             }
 
     bundle = st.session_state.get("t8_aio_bundle")
     if bundle and bundle["fx"]["home"] == fx["home"] and bundle["fx"]["away"] == fx["away"]:
         sel_parts = {
             "exec": chk_exec, "sameodds": chk_sameodds, "preview": chk_preview,
-            "sim": chk_sim, "oddsband": chk_oddsband, "h2h": chk_h2h, "scout": chk_scout,
+            "sim": chk_sim, "injury": chk_injury, "oddsband": chk_oddsband,
+            "h2h": chk_h2h, "teamavg": chk_teamavg, "scout": chk_scout,
         }
         cnt_sel = sum(1 for v in sel_parts.values() if v)
         if cnt_sel == 0:
@@ -815,14 +1380,14 @@ def render_all_in_one_report(
 
         st.success(
             f"✅ **{fx['home']} vs {fx['away']}** 올인원 리포트 준비 완료! "
-            f"({cnt_sel}개 파트 통합 · {platform_mode.split('(')[0].strip()} · {layout_mode.split('(')[0].strip()} · 면책조항 중복 0건)"
+            f"({cnt_sel}/9개 파트 통합 · {platform_mode.split('(')[0].strip()} · {layout_mode.split('(')[0].strip()} · 면책조항 중복 0건)"
         )
-        est_h = min(2800, 480 + cnt_sel * 340)
+        est_h = min(3200, 520 + cnt_sel * 330)
         render_clipboard_component(
             final_html,
-            f"t8_aio_clip_{fx['home']}_{fx['away']}_{cnt_sel}_{eff_theme}_{layout_mode[:2]}_{platform_mode[:2]}_{int(inc_disc)}",
+            f"t8_aio_v2_{fx['home']}_{fx['away']}_{cnt_sel}_{eff_theme}_{layout_mode[:2]}_{platform_mode[:2]}_{int(inc_disc)}",
             height=est_h,
             include_disclaimer=inc_disc,
             theme_mode=eff_theme,
         )
-# ==================== PART 2 끝 ====================
+# ==================== PART 3 끝 ====================
