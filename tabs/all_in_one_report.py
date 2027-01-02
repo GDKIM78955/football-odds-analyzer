@@ -76,27 +76,48 @@ def _strip_all_disclaimers(html_str):
     )
 
 
+def _polish_public_html(html_str):
+    """
+    [공개본 최종 보정]
+    1) 추천/권유 오해 문구 중립화 ('가치 배당(+EV)' -> '배당 대비 모델 괴리율', '우세' -> '수치 우위')
+    2) PC '🏠 홈 (N전)' / '🚗 원정 (N전)' 두 줄 꺾임 방지 (white-space: nowrap)
+    """
+    s = str(html_str)
+    s = s.replace("가치 배당(+EV)", "배당 대비 모델 괴리율 (단순 산출·오차 주의)")
+    s = s.replace("가치배당(+EV)", "모델 괴리율")
+    s = s.replace("데이터 우세 방향", "데이터 수치 우위")
+    s = s.replace("분포 우세", "분포 우위")
+    s = s.replace("홈 우세", "홈 수치 우위")
+    s = s.replace("원정 우세", "원정 수치 우위")
+    s = re.sub(r"(\S+)\s+우세\b", r"\1 수치 우위", s)
+
+    # 홈/원정 (N전) 셀 줄바꿈 방지
+    s = re.sub(
+        r'(<td\b[^>]*style="[^"]*)("[^>]*>\s*(?:🏠\s*홈|🚗\s*원정)\s*\(\d+전\)\s*</td>)',
+        r'\1 white-space:nowrap;\2',
+        s,
+    )
+    return s
+
+
 def _build_mobile_notice_block(theme_mode="dark", max_w="480px", naver_blog=False):
-    """모바일 최적화형 전용 상단 안내 배너 (PC 전체 데이터 확인 유도)"""
+    """모바일 최적화형 전용 초슬림 1줄 상단 바 (첫 화면 1분 요약 가림 최소화)"""
     p = _get_palette(theme_mode, naver_blog=naver_blog)
     bg = "#eff6ff" if naver_blog else ("#172554" if p["is_dark"] else "#eff6ff")
     bd = "#93c5fd" if naver_blog else ("#38bdf8" if p["is_dark"] else "#60a5fa")
     tfg = "#1e3a8a" if (naver_blog or not p["is_dark"]) else "#e0f2fe"
-    bfg = "#1e40af" if (naver_blog or not p["is_dark"]) else "#bae6fd"
     return f"""
-    <table width="100%" cellpadding="0" cellspacing="0" style="font-family:'Malgun Gothic','Apple SD Gothic Neo',sans-serif; width:100%; max-width:{max_w}; margin:0 auto 10px auto; border-collapse:collapse; background-color:{bg}; border:1px solid {bd};">
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-family:'Malgun Gothic','Apple SD Gothic Neo',sans-serif; width:100%; max-width:{max_w}; margin:0 auto 8px auto; border-collapse:collapse; background-color:{bg}; border:1px solid {bd};">
         <tr>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:10px 13px; text-align:left; font-size:11.5px; color:{bfg}; line-height:1.65;">
-                <div style="font-weight:800; color:{tfg}; margin-bottom:2px;">📱 모바일 최적화 요약 리포트 안내</div>
-                본 리포트는 스마트폰 화면에서 한눈에 보기 쉽게 <b>핵심 지표 위주로 압축 요약</b>된 버전입니다.<br>
-                6각형 상세 차트 · 전술/전후반 세부 지표 · 최근 5경기 상세 로그 · 결장자 전체 기록 등 <b>모든 원본 데이터는 PC 화면(PC 표준형 리포트)</b>에서 확인하실 수 있습니다.
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 12px; text-align:center; font-size:12px; color:{tfg}; line-height:1.45; word-break:keep-all;">
+                📱 <b>모바일 요약본</b> · 6각형 차트·전체 로그는 <b>PC 화면</b>에서 확인하세요
             </td>
         </tr>
     </table>
     """
 
 
-def _build_disclaimer_block(theme_mode="dark", max_w="820px", naver_blog=False):
+def _build_disclaimer_block(theme_mode="dark", max_w="820px", naver_blog=False, is_mobile=False):
     """올인원 리포트 맨 하단에 1회만 부착되는 면책 조항"""
     if naver_blog:
         bg, bd, tfg, bfg = "#f3f4f6", "#d1d5db", "#111827", "#4b5563"
@@ -104,10 +125,11 @@ def _build_disclaimer_block(theme_mode="dark", max_w="820px", naver_blog=False):
         bg, bd, tfg, bfg = "#0f172a", "#334155", "#fbbf24", "#94a3b8"
     else:
         bg, bd, tfg, bfg = "#f8fafc", "#cbd5e1", "#0f172a", "#475569"
+    fs = "12px" if is_mobile else "11.5px"
     return f"""
     <table width="100%" cellpadding="0" cellspacing="0" style="font-family:'Malgun Gothic','Apple SD Gothic Neo',sans-serif; width:100%; max-width:{max_w}; margin:4px auto 0 auto; border-collapse:collapse; background-color:{bg}; border:1px solid {bd};">
         <tr>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:11px 14px; font-size:11px; color:{bfg}; line-height:1.7; text-align:left;">
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:11px 14px; font-size:{fs}; color:{bfg}; line-height:1.7; text-align:left; word-break:keep-all;">
                 <div style="font-weight:800; color:{tfg}; margin-bottom:4px;">⚖️ 이용 안내 및 법적 면책 조항</div>
 • 본 분석실은 대한민국 합법 스포츠토토(배트맨) 대상 경기만을 분석하며, 건전한 스포츠 분석 정보 제공을 목적으로 운영됩니다.<br>
 • 본 데이터는 AI 자동화 시스템을 통해 수집·기록되므로 일부 세부 수치에 미세한 오차가 발생할 수 있으나, 전체적인 분석 흐름과 통계 결과에는 큰 영향을 미치지 않습니다.<br>
@@ -120,7 +142,7 @@ def _build_disclaimer_block(theme_mode="dark", max_w="820px", naver_blog=False):
 
 
 # =========================================================
-# ② 동일배당(±0.03) 승무패 + 핸디캡 + 언오버 적중률 동시 산출
+# ③ 동일배당(±0.03) 승무패 + 핸디캡 + 언오버 적중률 동시 산출
 # =========================================================
 def _build_stats_score_lookup(df_stats):
     """경기내용 시트에서 (날짜/시즌, 홈팀, 원정팀) -> (홈득점, 원정득점) 룩업 생성"""
@@ -137,14 +159,16 @@ def _build_stats_score_lookup(df_stats):
         ag = _to_float(r.get("전반득점_원")) + _to_float(r.get("후반득점_원"))
         ndt = _norm_date(_get_row_date(r, ""))
         sn = str(r.get("시즌", "")).strip()
-        if ndt: by_dt[(ndt, hm, aw)] = (hg, ag)
-        if sn: by_sn[(sn, hm, aw)] = (hg, ag)
+        if ndt:
+            by_dt[(ndt, hm, aw)] = (hg, ag)
+        if sn:
+            by_sn[(sn, hm, aw)] = (hg, ag)
         by_pair[(hm, aw)] = (hg, ag)
     return by_dt, by_sn, by_pair
 
 
 def _extract_score_from_matched_row(r, cols, score_lookup):
-    """동일배당 매칭 행에서 실제 스코어 (hg, ag) 안전 추출 (시트 자체 컬럼 우선 -> 경기내용 보완)"""
+    """동일배당 매칭 행에서 실제 스코어 (hg, ag) 안전 추출"""
     from tabs.tab8_scouting import _norm_date
     for sc_col in ("스코어", "최종스코어", "경기스코어", "점수", "Score"):
         if sc_col in cols:
@@ -226,9 +250,13 @@ def _build_same_odds_rows(spreadsheet_id, overseas_bookmakers, bm_odds, ov_odds_
     rows.append({
         "bm": "🏢 배트맨",
         "n": bm_st["n"] if bm_st else 0,
+        "h_c": bm_st["h_c"] if bm_st else 0,
+        "d_c": bm_st["d_c"] if bm_st else 0,
+        "a_c": bm_st["a_c"] if bm_st else 0,
         "h_pct": bm_st["h_pct"] if bm_st else 0.0,
         "d_pct": bm_st["d_pct"] if bm_st else 0.0,
         "a_pct": bm_st["a_pct"] if bm_st else 0.0,
+        "sc_n": bm_st["sc_n"] if bm_st else 0,
         "hc_pct": bm_st["hc_pct"] if bm_st else None,
         "ov_pct": bm_st["ov_pct"] if bm_st else None,
         "is_bold": True, "is_accent": False,
@@ -253,17 +281,20 @@ def _build_same_odds_rows(spreadsheet_id, overseas_bookmakers, bm_odds, ov_odds_
             ov_ov_c += st_o["ov_c"]
             ov_details.append({
                 "bm": obm, "n": st_o["n"],
+                "h_c": st_o["h_c"], "d_c": st_o["d_c"], "a_c": st_o["a_c"],
                 "h_pct": st_o["h_pct"], "d_pct": st_o["d_pct"], "a_pct": st_o["a_pct"],
-                "hc_pct": st_o["hc_pct"], "ov_pct": st_o["ov_pct"],
+                "sc_n": st_o["sc_n"], "hc_pct": st_o["hc_pct"], "ov_pct": st_o["ov_pct"],
                 "is_bold": False, "is_accent": False,
             })
 
     if ov_n > 0:
         rows.append({
-            "bm": f"🌐 해외 {matched_bms}개사 합산", "n": ov_n,
+            "bm": f"🌐 해외 {matched_bms}개사 통합 합산", "n": ov_n,
+            "h_c": ov_h, "d_c": ov_d, "a_c": ov_a,
             "h_pct": round((ov_h / ov_n) * 100, 1),
             "d_pct": round((ov_d / ov_n) * 100, 1),
             "a_pct": round((ov_a / ov_n) * 100, 1),
+            "sc_n": ov_sc_n,
             "hc_pct": round((ov_hc_w / ov_sc_n) * 100, 1) if ov_sc_n > 0 else None,
             "ov_pct": round((ov_ov_c / ov_sc_n) * 100, 1) if ov_sc_n > 0 else None,
             "is_bold": True, "is_accent": True,
@@ -272,78 +303,89 @@ def _build_same_odds_rows(spreadsheet_id, overseas_bookmakers, bm_odds, ov_odds_
         rows.extend(ov_details)
     else:
         rows.append({
-            "bm": f"🌐 해외 {len(overseas_bookmakers)}개사 합산", "n": 0,
-            "h_pct": 0.0, "d_pct": 0.0, "a_pct": 0.0, "hc_pct": None, "ov_pct": None,
+            "bm": f"🌐 해외 {len(overseas_bookmakers)}개사 통합 합산", "n": 0,
+            "h_c": 0, "d_c": 0, "a_c": 0,
+            "h_pct": 0.0, "d_pct": 0.0, "a_pct": 0.0, "sc_n": 0, "hc_pct": None, "ov_pct": None,
             "is_bold": True, "is_accent": True,
         })
     return rows
 
 
-def _generate_same_odds_table_html(so_rows, hc_line, ou_line, tol=0.03, theme_mode="dark", max_w="820px", naver_blog=False, is_mobile=False):
+def _generate_same_odds_table_html(
+    so_rows, hc_line, ou_line, tol=0.03, theme_mode="dark", max_w="820px",
+    naver_blog=False, is_mobile=False, hide_ov_names=True
+):
     p = _get_palette(theme_mode, naver_blog=naver_blog)
     hc_lbl = format_hc_label(hc_line)
 
+    # 공개본 원칙: 해외 개별 업체명 숨기기 (배트맨 + 해외 합산만 표기)
+    view_rows = [r for r in so_rows if r.get("is_bold")] if hide_ov_names else so_rows
+
+    def _fmt_vals(r):
+        n = int(r.get("n", 0))
+        if n <= 0:
+            return "-", "-", "-", "-", "-"
+        if n < 3:
+            # 3경기 미만 소표본은 자극적인 100% 대신 실제 건수 표기
+            return f"{r.get('h_c', 0)}승", f"{r.get('d_c', 0)}무", f"{r.get('a_c', 0)}패", "소표본", "소표본"
+        hc_t = f"{r['hc_pct']:.1f}%" if (r.get("hc_pct") is not None and r.get("sc_n", n) >= 3) else ("소표본" if r.get("hc_pct") is not None else "-")
+        ov_t = f"{r['ov_pct']:.1f}%" if (r.get("ov_pct") is not None and r.get("sc_n", n) >= 3) else ("소표본" if r.get("ov_pct") is not None else "-")
+        return f"{r['h_pct']:.1f}%", f"{r['d_pct']:.1f}%", f"{r['a_pct']:.1f}%", hc_t, ov_t
+
     if is_mobile:
-        # 모바일(480px): 4열 유지 + 업체명 아래 작은 줄에 핸디/오버 병기 (가로 깨짐 0%)
         trs = ""
-        for i, r in enumerate(so_rows):
+        for i, r in enumerate(view_rows):
             bg = p["sec_bg"] if r["is_accent"] else (p["row1"] if i % 2 == 0 else p["row2"])
             fw = "800" if r["is_bold"] else "600"
             name_c = p["gold"] if r["is_accent"] else p["txt"]
-            if r["n"] > 0:
-                h_txt, d_txt, a_txt = f"{r['h_pct']:.1f}%", f"{r['d_pct']:.1f}%", f"{r['a_pct']:.1f}%"
-                sub_ho = ""
-                if r["hc_pct"] is not None and r["ov_pct"] is not None:
-                    sub_ho = f"<br><span style='font-size:10px; color:{p['green']}; font-weight:700;'>핸디({hc_lbl}) {r['hc_pct']:.0f}% · {ou_line}오버 {r['ov_pct']:.0f}%</span>"
-            else:
-                h_txt = d_txt = a_txt = "-"
-                sub_ho = ""
+            h_txt, d_txt, a_txt, hc_txt, ov_txt = _fmt_vals(r)
+            n_val = int(r.get("n", 0))
+            sub_tag = f"({n_val}건·소표본)" if 0 < n_val < 3 else f"({n_val}건)"
+            sub_ho = ""
+            if n_val >= 3 and hc_txt not in ("-", "소표본") and ov_txt not in ("-", "소표본"):
+                sub_ho = f"<br><span style='font-size:12px; color:{p['green']}; font-weight:700;'>핸디({hc_lbl}) {hc_txt} · {ou_line}오버 {ov_txt}</span>"
             trs += f"""
             <tr>
-                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 7px; font-size:12px; font-weight:{fw}; color:{name_c}; text-align:left; border-bottom:1px solid {p['bd']};">{r['bm']} <span style="font-size:10.5px; color:{p['sub']};">({r['n']}건)</span>{sub_ho}</td>
-                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 3px; font-size:12px; font-weight:800; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd']};">{h_txt}</td>
-                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 3px; font-size:12px; font-weight:700; color:{p['gold']}; text-align:center; border-bottom:1px solid {p['bd']};">{d_txt}</td>
-                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 3px; font-size:12px; font-weight:700; color:{p['red']}; text-align:center; border-bottom:1px solid {p['bd']};">{a_txt}</td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 8px; font-size:12.5px; font-weight:{fw}; color:{name_c}; text-align:left; border-bottom:1px solid {p['bd']}; word-break:keep-all;">{r['bm']} <span style="font-size:12px; color:{p['sub']};">{sub_tag}</span>{sub_ho}</td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12.5px; font-weight:800; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{h_txt}</td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12.5px; font-weight:700; color:{p['gold']}; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{d_txt}</td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 4px; font-size:12.5px; font-weight:700; color:{p['red']}; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{a_txt}</td>
             </tr>
             """
         return f"""
         <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, naver_blog=naver_blog)}">
             <tr>
                 <td colspan="4" bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:12px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
-                    <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800;">🎯 SAME ODDS HISTORY (±{tol:.2f})</div>
+                    <div style="font-size:12px; color:{p['hdr_tag']}; font-weight:800;">🎯 SAME ODDS HISTORY (±{tol:.2f})</div>
                     <div style="font-size:15.5px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">동일배당 승·무·패 &amp; 핸디({hc_lbl})·언오버({ou_line})</div>
                 </td>
             </tr>
             <tr>
-                <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 7px; font-size:11.5px; color:{p['th_fg']}; text-align:left; border-bottom:1px solid {p['bd_str']};">업체 (표본) · 핸디/오버</th>
-                <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 3px; font-size:11.5px; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd_str']};">홈승</th>
-                <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 3px; font-size:11.5px; color:{p['gold']}; text-align:center; border-bottom:1px solid {p['bd_str']};">무승부</th>
-                <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 3px; font-size:11.5px; color:{p['red']}; text-align:center; border-bottom:1px solid {p['bd_str']};">원정승</th>
+                <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 8px; font-size:12px; color:{p['th_fg']}; text-align:left; border-bottom:1px solid {p['bd_str']};">구분 (표본)</th>
+                <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 4px; font-size:12px; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd_str']}; white-space:nowrap;">홈승</th>
+                <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 4px; font-size:12px; color:{p['gold']}; text-align:center; border-bottom:1px solid {p['bd_str']}; white-space:nowrap;">무승부</th>
+                <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 4px; font-size:12px; color:{p['red']}; text-align:center; border-bottom:1px solid {p['bd_str']}; white-space:nowrap;">원정승</th>
             </tr>
             {trs}
         </table>
         """
 
-    # PC 표준형(820px): 6열 풀버전 (업체 | 홈승 | 무 | 원정승 | 홈핸디 적중 | 언오버 오버)
     trs = ""
-    for i, r in enumerate(so_rows):
+    for i, r in enumerate(view_rows):
         bg = p["sec_bg"] if r["is_accent"] else (p["row1"] if i % 2 == 0 else p["row2"])
         fw = "800" if r["is_bold"] else "600"
         name_c = p["gold"] if r["is_accent"] else p["txt"]
-        if r["n"] > 0:
-            h_txt, d_txt, a_txt = f"{r['h_pct']:.1f}%", f"{r['d_pct']:.1f}%", f"{r['a_pct']:.1f}%"
-            hc_txt = f"{r['hc_pct']:.1f}%" if r["hc_pct"] is not None else "-"
-            ov_txt = f"{r['ov_pct']:.1f}%" if r["ov_pct"] is not None else "-"
-        else:
-            h_txt = d_txt = a_txt = hc_txt = ov_txt = "-"
+        h_txt, d_txt, a_txt, hc_txt, ov_txt = _fmt_vals(r)
+        n_val = int(r.get("n", 0))
+        sub_tag = f"({n_val}건·소표본)" if 0 < n_val < 3 else f"({n_val}건)"
         trs += f"""
         <tr>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 10px; font-size:12.5px; font-weight:{fw}; color:{name_c}; text-align:left; border-bottom:1px solid {p['bd']};">{r['bm']} <span style="font-size:11px; color:{p['sub']};">({r['n']}건)</span></td>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:800; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd']};">{h_txt}</td>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:700; color:{p['gold']}; text-align:center; border-bottom:1px solid {p['bd']};">{d_txt}</td>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:700; color:{p['red']}; text-align:center; border-bottom:1px solid {p['bd']};">{a_txt}</td>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:800; color:{p['green']}; text-align:center; border-bottom:1px solid {p['bd']};">{hc_txt}</td>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:800; color:{p['txt']}; text-align:center; border-bottom:1px solid {p['bd']};">{ov_txt}</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 10px; font-size:12.5px; font-weight:{fw}; color:{name_c}; text-align:left; border-bottom:1px solid {p['bd']};">{r['bm']} <span style="font-size:11.5px; color:{p['sub']};">{sub_tag}</span></td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:800; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{h_txt}</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:700; color:{p['gold']}; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{d_txt}</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:700; color:{p['red']}; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{a_txt}</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:800; color:{p['green']}; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{hc_txt}</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:800; color:{p['txt']}; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{ov_txt}</td>
         </tr>
         """
 
@@ -352,11 +394,11 @@ def _generate_same_odds_table_html(so_rows, hc_line, ou_line, tol=0.03, theme_mo
         <tr>
             <td colspan="6" bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:13px 16px; text-align:left; border-bottom:1px solid {p['bd_str']};">
                 <div style="font-size:11.5px; color:{p['hdr_tag']}; font-weight:800;">🎯 SAME ODDS HISTORY (±{tol:.2f}) — 1X2 · HANDICAP · OVER/UNDER</div>
-                <div style="font-size:17px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">배트맨 &amp; 해외 북메이커 동일배당 역대 결과 (핸디 {hc_lbl} · 언오버 {ou_line} 포함)</div>
+                <div style="font-size:17px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">배트맨 &amp; 해외 통합 동일배당 역대 결과 (핸디 {hc_lbl} · 언오버 {ou_line})</div>
             </td>
         </tr>
         <tr>
-            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:8px 10px; font-size:12px; color:{p['th_fg']}; text-align:left; border-bottom:1px solid {p['bd_str']};">업체 (표본)</th>
+            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:8px 10px; font-size:12px; color:{p['th_fg']}; text-align:left; border-bottom:1px solid {p['bd_str']};">구분 (표본)</th>
             <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:8px 5px; font-size:12px; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd_str']};">홈승</th>
             <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:8px 5px; font-size:12px; color:{p['gold']}; text-align:center; border-bottom:1px solid {p['bd_str']};">무승부</th>
             <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:8px 5px; font-size:12px; color:{p['red']}; text-align:center; border-bottom:1px solid {p['bd_str']};">원정승</th>
@@ -369,7 +411,7 @@ def _generate_same_odds_table_html(so_rows, hc_line, ou_line, tol=0.03, theme_mo
 
 
 # =========================================================
-# ⑧ 양 팀 결장 확정 vs 결장 의심(GTD) 상세 명단 카드 (신규)
+# ⑥ 양 팀 결장 확정 vs 결장 의심(GTD) 상세 명단 (모바일 3열 깔끔 레이아웃)
 # =========================================================
 def _extract_team_injury_split(df_inj, team_name, season_filter="전체"):
     """부상자명단 시트에서 팀별 결장 확정 / 결장 의심(GTD) 상세 목록 분리 추출"""
@@ -424,7 +466,55 @@ def _generate_injury_detail_card_html(home_team, away_team, h_split_inj, a_split
     h_conf, h_gtd = h_split_inj
     a_conf, a_gtd = a_split_inj
 
-    def _team_rows(t_name, side_lbl, accent_c, conf_list, gtd_list):
+    if is_mobile:
+        # 모바일 전용 3열 압축 + word-break:keep-all (글자 어색한 줄바꿈 0%)
+        def _m_rows(t_name, side_lbl, accent_c, conf_list, gtd_list):
+            html = f"""
+            <tr>
+                <td colspan="3" bgcolor="{p['sec_bg']}" style="background-color:{p['sec_bg']}; padding:8px 12px; font-size:12.5px; font-weight:800; color:{accent_c}; text-align:left; border-top:1px solid {p['bd_str']}; border-bottom:1px solid {p['bd_str']};">
+                    {side_lbl} {t_name} — 확정 {len(conf_list)}명 · 의심 {len(gtd_list)}명
+                </td>
+            </tr>
+            """
+            if not conf_list and not gtd_list:
+                return html + f"""
+                <tr><td colspan="3" bgcolor="{p['row1']}" style="padding:9px 12px; font-size:12px; color:{p['green']}; font-weight:700; text-align:center; border-bottom:1px solid {p['bd']};">✅ 등록된 결장자 없음 (정상 전력)</td></tr>
+                """
+            rows_data = ([("🔴확정", p["red"], x) for x in conf_list] + [("🟡의심", p["gold"], x) for x in gtd_list])[:6]
+            for idx, (st_lbl, st_c, x) in enumerate(rows_data):
+                bg = p["row1"] if idx % 2 == 0 else p["row2"]
+                short_reason = x["reason"].replace("팀 내 ", "")
+                html += f"""
+                <tr>
+                    <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 5px; font-size:12px; font-weight:800; color:{st_c}; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{st_lbl}</td>
+                    <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 7px; font-size:12px; color:{p['txt']}; text-align:left; border-bottom:1px solid {p['bd']}; line-height:1.5; word-break:keep-all;">
+                        <b>{x['name']}</b> <span style="color:{p['sub']};">({x['pos']}·{x['role']})</span><br>
+                        <span style="color:{p['body']};">{x['apps']} · <b>{x['ga']}</b></span>
+                    </td>
+                    <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 6px; font-size:12px; color:{st_c}; font-weight:700; text-align:center; border-bottom:1px solid {p['bd']}; line-height:1.45; word-break:keep-all;">{short_reason}</td>
+                </tr>
+                """
+            return html
+
+        return f"""
+        <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, naver_blog=naver_blog)}">
+            <tr>
+                <td colspan="3" bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:12px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
+                    <div style="font-size:12px; color:{p['hdr_tag']}; font-weight:800;">🚑 INJURY &amp; SUSPENSION REPORT</div>
+                    <div style="font-size:15.5px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">결장 확정 · 의심(GTD) 상세 명단</div>
+                </td>
+            </tr>
+            <tr>
+                <th bgcolor="{p['th_bg']}" style="padding:7px 5px; font-size:12px; color:{p['th_fg']}; text-align:center; width:17%; white-space:nowrap;">구분</th>
+                <th bgcolor="{p['th_bg']}" style="padding:7px 7px; font-size:12px; color:{p['th_fg']}; text-align:left; width:53%;">선수 (포지션 · 시즌 기록)</th>
+                <th bgcolor="{p['th_bg']}" style="padding:7px 6px; font-size:12px; color:{p['th_fg']}; text-align:center; width:30%;">결장 사유</th>
+            </tr>
+            {_m_rows(home_team, "🏠 홈", p["blue"], h_conf, h_gtd)}
+            {_m_rows(away_team, "🚗 원정", p["red"], a_conf, a_gtd)}
+        </table>
+        """
+
+    def _pc_rows(t_name, side_lbl, accent_c, conf_list, gtd_list):
         html = f"""
         <tr>
             <td colspan="4" bgcolor="{p['sec_bg']}" style="background-color:{p['sec_bg']}; padding:8px 12px; font-size:12.5px; font-weight:800; color:{accent_c}; text-align:left; border-top:1px solid {p['bd_str']}; border-bottom:1px solid {p['bd_str']};">
@@ -433,26 +523,18 @@ def _generate_injury_detail_card_html(home_team, away_team, h_split_inj, a_split
         </tr>
         """
         if not conf_list and not gtd_list:
-            html += f"""
-            <tr>
-                <td colspan="4" bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:9px 12px; font-size:12px; color:{p['green']}; font-weight:700; text-align:center; border-bottom:1px solid {p['bd']};">
-                    ✅ 등록된 부상 및 징계 결장자 없음 (정상 전력)
-                </td>
-            </tr>
+            return html + f"""
+            <tr><td colspan="4" bgcolor="{p['row1']}" style="padding:9px 12px; font-size:12px; color:{p['green']}; font-weight:700; text-align:center; border-bottom:1px solid {p['bd']};">✅ 등록된 부상 및 징계 결장자 없음 (정상 전력)</td></tr>
             """
-            return html
-
         rows_data = [("🔴 확정", p["red"], x) for x in conf_list] + [("🟡 의심", p["gold"], x) for x in gtd_list]
-        if is_mobile:
-            rows_data = rows_data[:6]
         for idx, (st_lbl, st_c, x) in enumerate(rows_data):
             bg = p["row1"] if idx % 2 == 0 else p["row2"]
             html += f"""
             <tr>
-                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 6px; font-size:11.5px; font-weight:800; color:{st_c}; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{st_lbl}</td>
-                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 7px; font-size:12px; font-weight:800; color:{p['txt']}; text-align:left; border-bottom:1px solid {p['bd']};">{x['name']} <span style="font-size:10.5px; color:{p['sub']};">({x['pos']}·{x['role']})</span></td>
-                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 5px; font-size:11.5px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{x['apps']}<br><b>{x['ga']}</b></td>
-                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 6px; font-size:11.5px; color:{st_c}; font-weight:700; text-align:center; border-bottom:1px solid {p['bd']};">{x['reason']}</td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 6px; font-size:12px; font-weight:800; color:{st_c}; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{st_lbl}</td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 8px; font-size:12px; font-weight:800; color:{p['txt']}; text-align:left; border-bottom:1px solid {p['bd']}; word-break:keep-all;">{x['name']} <span style="font-size:11px; color:{p['sub']};">({x['pos']}·{x['role']})</span></td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 6px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{x['apps']} · <b>{x['ga']}</b></td>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:7px 6px; font-size:12px; color:{st_c}; font-weight:700; text-align:center; border-bottom:1px solid {p['bd']}; word-break:keep-all;">{x['reason']}</td>
             </tr>
             """
         return html
@@ -461,18 +543,18 @@ def _generate_injury_detail_card_html(home_team, away_team, h_split_inj, a_split
     <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, naver_blog=naver_blog)}">
         <tr>
             <td colspan="4" bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:12px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
-                <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800;">🚑 INJURY &amp; SUSPENSION REPORT</div>
-                <div style="font-size:16px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">{home_team} vs {away_team} — 결장 확정 · 의심(GTD) 상세 명단</div>
+                <div style="font-size:11.5px; color:{p['hdr_tag']}; font-weight:800;">🚑 INJURY &amp; SUSPENSION REPORT</div>
+                <div style="font-size:16.5px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">{home_team} vs {away_team} — 결장 확정 · 의심(GTD) 상세 명단</div>
             </td>
         </tr>
         <tr>
-            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 5px; font-size:11.5px; color:{p['th_fg']}; text-align:center; width:15%;">구분</th>
-            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 7px; font-size:11.5px; color:{p['th_fg']}; text-align:left; width:35%;">선수명 (포지션·역할)</th>
-            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 5px; font-size:11.5px; color:{p['th_fg']}; text-align:center; width:25%;">시즌 기록</th>
-            <th bgcolor="{p['th_bg']}" style="background-color:{p['th_bg']}; padding:7px 6px; font-size:11.5px; color:{p['th_fg']}; text-align:center; width:25%;">결장 사유</th>
+            <th bgcolor="{p['th_bg']}" style="padding:7px 6px; font-size:12px; color:{p['th_fg']}; text-align:center; width:13%; white-space:nowrap;">구분</th>
+            <th bgcolor="{p['th_bg']}" style="padding:7px 8px; font-size:12px; color:{p['th_fg']}; text-align:left; width:35%;">선수명 (포지션·역할)</th>
+            <th bgcolor="{p['th_bg']}" style="padding:7px 6px; font-size:12px; color:{p['th_fg']}; text-align:center; width:26%;">시즌 기록</th>
+            <th bgcolor="{p['th_bg']}" style="padding:7px 6px; font-size:12px; color:{p['th_fg']}; text-align:center; width:26%;">결장 사유</th>
         </tr>
-        {_team_rows(home_team, "🏠 홈", p["blue"], h_conf, h_gtd)}
-        {_team_rows(away_team, "🚗 원정", p["red"], a_conf, a_gtd)}
+        {_pc_rows(home_team, "🏠 홈", p["blue"], h_conf, h_gtd)}
+        {_pc_rows(away_team, "🚗 원정", p["red"], a_conf, a_gtd)}
     </table>
     """
 # ==================== PART 1 끝 (엔터 1번 후 PART 2 붙여넣기) ====================
@@ -571,15 +653,14 @@ def _generate_team_avg_stats_card_html(h_avg, a_avg, league_label, date_label, t
         return ""
 
     if is_mobile:
-        # 모바일(480px): 양 팀 핵심 세부 지표 1장 압축 비교
         rows_html = ""
         for side, col, st_o, bg in [("🏠 홈", p["blue"], h_avg, p["row1"]), ("🚗 원정", p["red"], a_avg, p["row2"])]:
             if not st_o:
                 continue
             rows_html += f"""
             <tr>
-                <td bgcolor="{bg}" style="background-color:{bg}; padding:10px 13px; font-size:12px; color:{p['body']}; line-height:1.8; text-align:left; border-bottom:1px solid {p['bd']};">
-                    <div style="font-weight:900; color:{col}; font-size:13px; margin-bottom:2px;">{side} {st_o['team']} <span style="font-size:11px; color:{p['sub']};">({st_o['n_all']}전 · 홈{st_o['n_h']}/원{st_o['n_a']})</span></div>
+                <td bgcolor="{bg}" style="background-color:{bg}; padding:11px 13px; font-size:12.5px; color:{p['body']}; line-height:1.8; text-align:left; border-bottom:1px solid {p['bd']}; word-break:keep-all;">
+                    <div style="font-weight:900; color:{col}; font-size:13.5px; margin-bottom:2px;">{side} {st_o['team']} <span style="font-size:12px; color:{p['sub']};">({st_o['n_all']}전 · 홈{st_o['n_h']}/원{st_o['n_a']})</span></div>
                     • 평균득점: <b>{st_o['avg_gt']}골</b> (전 {st_o['avg_g1']} / 후 {st_o['avg_g2']}) · 평균 xG <b>{st_o['avg_xg']}</b><br>
                     • 점유율 <b>{st_o['avg_poss']}%</b> · 유효슈팅 <b>{st_o['avg_sot']}회</b> · 패스 <b>{st_o['avg_pass']}%</b> · 주력 <b>{st_o['main_tac']}</b>
                 </td>
@@ -589,7 +670,7 @@ def _generate_team_avg_stats_card_html(h_avg, a_avg, league_label, date_label, t
         <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, naver_blog=naver_blog)}">
             <tr>
                 <td bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:12px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
-                    <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800;">📈 MATCHUP TEAM AVERAGE STATS</div>
+                    <div style="font-size:12px; color:{p['hdr_tag']}; font-weight:800;">📈 MATCHUP TEAM AVERAGE STATS</div>
                     <div style="font-size:15.5px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">양 팀 세부 경기내용 평균 비교</div>
                 </td>
             </tr>
@@ -597,21 +678,20 @@ def _generate_team_avg_stats_card_html(h_avg, a_avg, league_label, date_label, t
         </table>
         """
 
-    # PC 표준형(820px): 1) 양 팀 비교 요약표 + 2) 홈팀 상세(7대 지표/포메이션/전후반) + 3) 원정팀 상세
     sum_trs = ""
     for side, col, st_o, bg in [("🏠 홈", p["blue"], h_avg, p["row1"]), ("🚗 원정", p["red"], a_avg, p["row2"])]:
         if not st_o:
             continue
         sum_trs += f"""
         <tr>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 6px; font-size:12px; font-weight:800; color:{col}; text-align:center; border-bottom:1px solid {p['bd']};">{side}</td>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 8px; font-size:12.5px; font-weight:800; color:{p['txt']}; text-align:left; border-bottom:1px solid {p['bd']};">{st_o['team']}<br><span style="font-size:10.5px; color:{p['sub']};">{st_o['n_all']}전 (홈{st_o['n_h']}/원{st_o['n_a']})</span></td>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:800; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd']};">{st_o['avg_gt']}골<br><span style="font-size:10.5px; color:{p['sub']};">({st_o['avg_g1']} / {st_o['avg_g2']})</span></td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 6px; font-size:12px; font-weight:800; color:{col}; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{side}</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 8px; font-size:12.5px; font-weight:800; color:{p['txt']}; text-align:left; border-bottom:1px solid {p['bd']};">{st_o['team']}<br><span style="font-size:11px; color:{p['sub']};">{st_o['n_all']}전 (홈{st_o['n_h']}/원{st_o['n_a']})</span></td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:800; color:{p['blue']}; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{st_o['avg_gt']}골<br><span style="font-size:11px; color:{p['sub']};">({st_o['avg_g1']} / {st_o['avg_g2']})</span></td>
             <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:800; color:{p['green']}; text-align:center; border-bottom:1px solid {p['bd']};">{st_o['avg_xg']}</td>
             <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{st_o['avg_poss']}%</td>
             <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{st_o['avg_sot']}회</td>
             <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12px; color:{p['body']}; text-align:center; border-bottom:1px solid {p['bd']};">{st_o['avg_pass']}%</td>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12px; font-weight:800; color:{p['txt']}; text-align:center; border-bottom:1px solid {p['bd']};">{st_o['main_tac']}</td>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12px; font-weight:800; color:{p['txt']}; text-align:center; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{st_o['main_tac']}</td>
         </tr>
         """
 
@@ -719,7 +799,8 @@ def _generate_team_avg_stats_card_html(h_avg, a_avg, league_label, date_label, t
 
 
 # =========================================================
-# ①·③·④·⑤·⑥·⑦ 모바일 / 네이버 블로그 전용 컴팩트 카드들
+# ①·④·⑤·⑦·⑧·⑩ 모바일 / 네이버 블로그 전용 컴팩트 카드들
+# (모바일 최소 폰트 12px 보장 · 3경기 미만 소표본 100% 표기 차단)
 # =========================================================
 def _generate_compact_exec_html(prev, sim, theme_mode="dark", max_w="480px", naver_blog=False):
     from tabs.tab8_scouting import GRADE_FORMULA_DESC
@@ -742,13 +823,13 @@ def _generate_compact_exec_html(prev, sim, theme_mode="dark", max_w="480px", nav
     sigs = [s for s in (s_mkt, s_pw, s_sim, s_so) if s != "N"]
     if sigs:
         top_dir, top_cnt = Counter(sigs).most_common(1)[0]
-        d_nm = f"{hm} 우세" if top_dir == "H" else (f"{aw} 우세" if top_dir == "A" else "접전/무승부")
+        d_nm = f"{hm} 수치 우위" if top_dir == "H" else (f"{aw} 수치 우위" if top_dir == "A" else "접전/균형")
         if top_cnt >= 3:
             cons_txt, cons_c = f"🟢 지표 일치도 높음 ({len(sigs)}개 중 {top_cnt}개 → {d_nm})", p["green"]
         elif top_cnt == 2 and len(set(sigs)) <= 2:
             cons_txt, cons_c = f"🟡 부분 일치 · 혼조 ({len(sigs)}개 중 {top_cnt}개 → {d_nm})", p["gold"]
         else:
-            cons_txt, cons_c = "🔴 지표 충돌 구간 (변동성 높음)", p["red"]
+            cons_txt, cons_c = "🔴 지표 분산 구간 (변동성 높음)", p["red"]
     else:
         cons_txt, cons_c = "⚪ 지표 표본 누적 중", p["sub"]
 
@@ -758,41 +839,41 @@ def _generate_compact_exec_html(prev, sim, theme_mode="dark", max_w="480px", nav
     bm_diff = prev.get("bm_diff", (0.0, 0.0, 0.0))
     ov_str = (
         f"<b style='color:{p['blue']};'>{ov_avg[0]:.2f} · {ov_avg[1]:.2f} · {ov_avg[2]:.2f}</b> "
-        f"<span style='font-size:11px; color:{p['sub']};'>(편차 {bm_diff[0]:+.2f}/{bm_diff[1]:+.2f}/{bm_diff[2]:+.2f})</span>"
+        f"<span style='font-size:12px; color:{p['sub']};'>(편차 {bm_diff[0]:+.2f}/{bm_diff[1]:+.2f}/{bm_diff[2]:+.2f})</span>"
     ) if (ov_cnt > 0 and ov_avg[0] >= 1.01) else "미입력"
 
     return f"""
     <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, accent=True, naver_blog=naver_blog)}">
         <tr>
             <td colspan="3" bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:14px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
-                <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800; margin-bottom:3px;">⚡ 1-MINUTE BRIEFING · {prev['league']} · {prev['date']}</div>
-                <div style="font-size:18px; font-weight:900; color:{p['hdr_fg']}; line-height:1.3;">
+                <div style="font-size:12px; color:{p['hdr_tag']}; font-weight:800; margin-bottom:3px;">⚡ 1-MINUTE BRIEFING · {prev['league']} · {prev['date']}</div>
+                <div style="font-size:18px; font-weight:900; color:{p['hdr_fg']}; line-height:1.35; word-break:keep-all;">
                     <span style="color:{p['blue']};">{hm}</span> <span style="font-size:12.5px; color:{p['sub']};">({prev['h_grade']}·{prev['h_avg']})</span>
                     <span style="font-size:13px; color:{p['gold']};"> VS </span>
                     <span style="color:{p['red']};">{aw}</span> <span style="font-size:12.5px; color:{p['sub']};">({prev['a_grade']}·{prev['a_avg']})</span>
                 </div>
-                <div style="font-size:12px; font-weight:800; color:{cons_c}; margin-top:6px;">{cons_txt}</div>
+                <div style="font-size:12.5px; font-weight:800; color:{cons_c}; margin-top:6px; word-break:keep-all;">{cons_txt}</div>
             </td>
         </tr>
         <tr>
             <td width="33%" bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:11px 4px; text-align:center; border-right:1px solid {p['bd']}; border-bottom:1px solid {p['bd']};">
-                <div style="font-size:11px; color:{p['sub']}; font-weight:700;">🏠 {hm} 승</div>
+                <div style="font-size:12px; color:{p['sub']}; font-weight:700;">🏠 {hm} 승</div>
                 <div style="font-size:20px; font-weight:900; color:{p['blue']}; margin-top:2px;">{fin_hw}%</div>
-                <div style="font-size:10px; color:{p['sub']};">부상 {dh:+.1f}%p</div>
+                <div style="font-size:12px; color:{p['sub']};">부상 {dh:+.1f}%p</div>
             </td>
             <td width="34%" bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:11px 4px; text-align:center; border-right:1px solid {p['bd']}; border-bottom:1px solid {p['bd']};">
-                <div style="font-size:11px; color:{p['sub']}; font-weight:700;">⚖️ 무승부</div>
+                <div style="font-size:12px; color:{p['sub']}; font-weight:700;">⚖️ 무승부</div>
                 <div style="font-size:20px; font-weight:900; color:{p['gold']}; margin-top:2px;">{fin_dr}%</div>
-                <div style="font-size:10px; color:{p['sub']};">최다 {top_sc[0]} ({top_sc[1]}%)</div>
+                <div style="font-size:12px; color:{p['sub']};">최다 {top_sc[0]} ({top_sc[1]}%)</div>
             </td>
             <td width="33%" bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:11px 4px; text-align:center; border-bottom:1px solid {p['bd']};">
-                <div style="font-size:11px; color:{p['sub']}; font-weight:700;">🚗 {aw} 승</div>
+                <div style="font-size:12px; color:{p['sub']}; font-weight:700;">🚗 {aw} 승</div>
                 <div style="font-size:20px; font-weight:900; color:{p['red']}; margin-top:2px;">{fin_aw}%</div>
-                <div style="font-size:10px; color:{p['sub']};">부상 {da:+.1f}%p</div>
+                <div style="font-size:12px; color:{p['sub']};">부상 {da:+.1f}%p</div>
             </td>
         </tr>
         <tr>
-            <td colspan="3" bgcolor="{p['row2']}" style="background-color:{p['row2']}; padding:11px 14px; font-size:12.5px; color:{p['body']}; line-height:1.8; text-align:left; border-bottom:1px solid {p['bd']};">
+            <td colspan="3" bgcolor="{p['row2']}" style="background-color:{p['row2']}; padding:11px 14px; font-size:12.5px; color:{p['body']}; line-height:1.85; text-align:left; border-bottom:1px solid {p['bd']}; word-break:keep-all;">
                 <b style="color:{p['txt']};">🏢 배트맨 배당:</b> <b>{bm_str}</b><br>
                 <b style="color:{p['txt']};">🌐 해외 {ov_cnt if ov_cnt else prev.get('ov_total_bms', 10)}사 평균:</b> {ov_str}<br>
                 <b style="color:{p['txt']};">⚽ 득점·핸디(시뮬):</b> {prev['ou_line']} 오버 <b>{sim['ov_pct']}%</b> · 핸디({format_hc_label(prev['hc_line'])}) 홈 <b>{sim['hc_w_pct']}%</b><br>
@@ -800,7 +881,7 @@ def _generate_compact_exec_html(prev, sim, theme_mode="dark", max_w="480px", nav
             </td>
         </tr>
         <tr>
-            <td colspan="3" bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:8px 14px; font-size:11px; color:{p['sub']}; text-align:left;">
+            <td colspan="3" bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:9px 14px; font-size:12px; color:{p['sub']}; line-height:1.6; text-align:left; word-break:keep-all;">
                 📐 <b>등급 기준:</b> {GRADE_FORMULA_DESC}
             </td>
         </tr>
@@ -826,27 +907,27 @@ def _generate_compact_preview_html(prev, theme_mode="dark", max_w="480px", naver
         bg = p["row1"] if i % 2 == 0 else p["row2"]
         trs += f"""
         <tr>
-            <td width="28%" bgcolor="{bg}" style="background-color:{bg}; padding:7px 6px; font-size:12.5px; font-weight:800; color:{p['blue'] if h_win else p['body']}; text-align:right; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{hv}</td>
-            <td width="44%" bgcolor="{bg}" style="background-color:{bg}; padding:7px 6px; font-size:11.5px; font-weight:700; color:{p['sub']}; text-align:center; border-bottom:1px solid {p['bd']};">{lbl}</td>
-            <td width="28%" bgcolor="{bg}" style="background-color:{bg}; padding:7px 6px; font-size:12.5px; font-weight:800; color:{p['red'] if a_win else p['body']}; text-align:left; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{av}</td>
+            <td width="28%" bgcolor="{bg}" style="background-color:{bg}; padding:8px 6px; font-size:12.5px; font-weight:800; color:{p['blue'] if h_win else p['body']}; text-align:right; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{hv}</td>
+            <td width="44%" bgcolor="{bg}" style="background-color:{bg}; padding:8px 6px; font-size:12px; font-weight:700; color:{p['sub']}; text-align:center; border-bottom:1px solid {p['bd']}; word-break:keep-all;">{lbl}</td>
+            <td width="28%" bgcolor="{bg}" style="background-color:{bg}; padding:8px 6px; font-size:12.5px; font-weight:800; color:{p['red'] if a_win else p['body']}; text-align:left; border-bottom:1px solid {p['bd']}; white-space:nowrap;">{av}</td>
         </tr>
         """
     return f"""
     <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, naver_blog=naver_blog)}">
         <tr>
             <td colspan="3" bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:12px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
-                <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800;">⚔️ 1:1 MATCHUP PREVIEW</div>
-                <div style="font-size:16px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">{prev['home']}(홈) vs {prev['away']}(원정) 전력·전술 비교</div>
+                <div style="font-size:12px; color:{p['hdr_tag']}; font-weight:800;">⚔️ 1:1 MATCHUP PREVIEW</div>
+                <div style="font-size:15.5px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">{prev['home']}(홈) vs {prev['away']}(원정) 전력·전술 비교</div>
             </td>
         </tr>
         <tr>
-            <th bgcolor="{p['th_bg']}" style="padding:7px 6px; font-size:12px; color:{p['blue']}; text-align:right;">🔵 {prev['home']}</th>
-            <th bgcolor="{p['th_bg']}" style="padding:7px 6px; font-size:11.5px; color:{p['th_fg']}; text-align:center;">핵심 비교</th>
-            <th bgcolor="{p['th_bg']}" style="padding:7px 6px; font-size:12px; color:{p['red']}; text-align:left;">🔴 {prev['away']}</th>
+            <th bgcolor="{p['th_bg']}" style="padding:8px 6px; font-size:12px; color:{p['blue']}; text-align:right;">🔵 {prev['home']}</th>
+            <th bgcolor="{p['th_bg']}" style="padding:8px 6px; font-size:12px; color:{p['th_fg']}; text-align:center;">핵심 비교</th>
+            <th bgcolor="{p['th_bg']}" style="padding:8px 6px; font-size:12px; color:{p['red']}; text-align:left;">🔴 {prev['away']}</th>
         </tr>
         {trs}
         <tr>
-            <td colspan="3" bgcolor="{p['row2']}" style="background-color:{p['row2']}; padding:10px 14px; font-size:12px; color:{p['body']}; line-height:1.8; text-align:left;">
+            <td colspan="3" bgcolor="{p['row2']}" style="background-color:{p['row2']}; padding:11px 14px; font-size:12.5px; color:{p['body']}; line-height:1.8; text-align:left; word-break:keep-all;">
                 <b style="color:{p['txt']};">♟️ 전술·템포:</b> {prev['tactics_matchup']}<br>
                 <b style="color:{p['txt']};">⏱️ 전반전(HT):</b> {prev['ht_note']}<br>
                 <b style="color:{p['txt']};">⚠️ 체크 변수:</b> {prev['risk_warning']}
@@ -866,19 +947,19 @@ def _generate_compact_sim_html(prev, sim, theme_mode="dark", max_w="480px", nave
     <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, naver_blog=naver_blog)}">
         <tr>
             <td bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:12px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
-                <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800;">🎮 MONTE CARLO SIMULATION ({sim['n_sims']:,}회 · 부상 반영)</div>
+                <div style="font-size:12px; color:{p['hdr_tag']}; font-weight:800;">🎮 MONTE CARLO SIMULATION ({sim['n_sims']:,}회 · 부상 반영)</div>
                 <div style="font-size:15.5px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">기대득점 보정: 홈 {sim['base_lam_h']}→{sim['adj_lam_h']} | 원정 {sim['base_lam_a']}→{sim['adj_lam_a']}</div>
             </td>
         </tr>
         <tr>
-            <td bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:11px 14px; font-size:12.5px; color:{p['body']}; line-height:1.85; text-align:left; border-bottom:1px solid {p['bd']};">
+            <td bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:11px 14px; font-size:12.5px; color:{p['body']}; line-height:1.85; text-align:left; border-bottom:1px solid {p['bd']}; word-break:keep-all;">
                 <b style="color:{p['gold']};">🎲 최다 스코어 TOP 3:</b> {top3}<br>
                 <b style="color:{p['green']};">🎯 복합 시나리오:</b> {combo}<br>
                 <b style="color:{p['txt']};">🔥 개별 득점 확률:</b> 홈 1골↑ <b>{sim.get('h_1g_pct', 0)}%</b> · 원정 1골↑ <b>{sim.get('a_1g_pct', 0)}%</b> · BTTS <b>{sim['btts_pct']}%</b>
             </td>
         </tr>
         <tr>
-            <td bgcolor="{p['row2']}" style="background-color:{p['row2']}; padding:10px 14px; font-size:12px; color:{p['body']}; line-height:1.75; text-align:left;">
+            <td bgcolor="{p['row2']}" style="background-color:{p['row2']}; padding:11px 14px; font-size:12.5px; color:{p['body']}; line-height:1.75; text-align:left; word-break:keep-all;">
                 <b style="color:{p['blue']};">🏠 {prev['home']} 결장 {sim['h_inj']['count']}명 (-{sim['h_inj']['atk_drop_pct']}%):</b> {h_names}<br>
                 <b style="color:{p['red']};">🚗 {prev['away']} 결장 {sim['a_inj']['count']}명 (-{sim['a_inj']['atk_drop_pct']}%):</b> {a_names}
             </td>
@@ -888,17 +969,27 @@ def _generate_compact_sim_html(prev, sim, theme_mode="dark", max_w="480px", nave
 
 
 def _generate_compact_odds_band_html(h_st, a_st, scope_label, theme_mode="dark", max_w="480px", naver_blog=False):
+    """⑦ 오늘 설정 배당대 맞춤 전적 (3경기 미만 소표본은 100% 대신 '표본 부족' 표기)"""
     p = _get_palette(theme_mode, naver_blog=naver_blog)
 
     def _blk(st_o, title, col):
         if not st_o["valid_range"] or st_o["n"] == 0:
-            return f"<div style='font-weight:800; color:{col};'>{title} {st_o['team']}</div><div style='font-size:12px; color:{p['sub']};'>해당 배당대 과거 기록 없음</div>"
+            return f"<div style='font-weight:800; font-size:13.5px; color:{col};'>{title} {st_o['team']}</div><div style='font-size:12.5px; color:{p['sub']};'>해당 배당대 과거 기록 없음</div>"
         rng = f"{st_o['min_odd']:.2f}~{st_o['max_odd']:.2f}"
+        n = int(st_o["n"])
+        if n < 3:
+            return (
+                f"<div style='font-size:13.5px; font-weight:900; color:{col}; margin-bottom:2px;'>{title} {st_o['team']} "
+                f"<span style='font-size:12px; color:{p['gold']};'>[{rng} · {st_o['venue_mode']} {n}전]</span></div>"
+                f"<div style='font-size:12.5px; color:{p['body']}; line-height:1.8; word-break:keep-all;'>"
+                f"• 전적: <b>{st_o['w']}승 {st_o['d']}무 {st_o['l']}패</b> <span style='color:{p['sub']};'>(표본 부족 · 3전 미만으로 승률% 미표기)</span>"
+                f"</div>"
+            )
         roi_c = p["green"] if st_o["roi_pct"] >= 0 else p["red"]
         return (
-            f"<div style='font-size:13px; font-weight:900; color:{col}; margin-bottom:2px;'>{title} {st_o['team']} "
-            f"<span style='font-size:11px; color:{p['gold']};'>[{rng} · {st_o['venue_mode']} {st_o['n']}전]</span></div>"
-            f"<div style='font-size:12px; color:{p['body']}; line-height:1.75;'>"
+            f"<div style='font-size:13.5px; font-weight:900; color:{col}; margin-bottom:2px;'>{title} {st_o['team']} "
+            f"<span style='font-size:12px; color:{p['gold']};'>[{rng} · {st_o['venue_mode']} {n}전]</span></div>"
+            f"<div style='font-size:12.5px; color:{p['body']}; line-height:1.8; word-break:keep-all;'>"
             f"• 전적: <b>{st_o['w']}승 {st_o['d']}무 {st_o['l']}패 ({st_o['win_pct']}%)</b> · ROI <b style='color:{roi_c};'>{st_o['roi_pct']:+.1f}%</b><br>"
             f"• 핸디({format_hc_label(st_o['hc_line'])}) 적중 <b>{st_o['hc_w_pct']}%</b> · {st_o['ou_line']}오버 <b>{st_o['ov_pct']}%</b>"
             f"</div>"
@@ -908,8 +999,8 @@ def _generate_compact_odds_band_html(h_st, a_st, scope_label, theme_mode="dark",
     <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, naver_blog=naver_blog)}">
         <tr>
             <td bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:12px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
-                <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800;">📊 TEAM-SPECIFIC ODDS BAND ({scope_label})</div>
-                <div style="font-size:16px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">오늘 설정 배당대 맞춤 전적</div>
+                <div style="font-size:12px; color:{p['hdr_tag']}; font-weight:800;">📊 TEAM-SPECIFIC ODDS BAND ({scope_label})</div>
+                <div style="font-size:15.5px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">오늘 설정 배당대 맞춤 전적</div>
             </td>
         </tr>
         <tr><td bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:11px 14px; text-align:left; border-bottom:1px solid {p['bd']};">{_blk(h_st, '🏠 홈', p['blue'])}</td></tr>
@@ -919,27 +1010,34 @@ def _generate_compact_odds_band_html(h_st, a_st, scope_label, theme_mode="dark",
 
 
 def _generate_compact_h2h_html(bundle, theme_mode="dark", max_w="480px", naver_blog=False):
+    """⑧ 역대 맞대결 & 1차전 (3경기 미만 소표본은 승률% 대신 표본 부족 안내)"""
     p = _get_palette(theme_mode, naver_blog=naver_blog)
     if not bundle:
         return ""
     fl = bundle["first_leg"]["summary"]
+    raw_all = str(bundle["flat"].get("전체전적", "-"))
+    # 1~2전 소표본에서 '(100.0%)' 같은 과장된 퍼센트 제거
+    m_cnt = re.search(r"(\d+)\s*전", raw_all)
+    if m_cnt and int(m_cnt.group(1)) < 3:
+        raw_all = re.sub(r"\(\s*\d+(?:\.\d+)?%\s*\)", "(표본 부족)", raw_all)
+
     trs = ""
     for i, (lbl, (vh, va)) in enumerate(bundle["gauge_stats"].items()):
         bg = p["row1"] if i % 2 == 0 else p["row2"]
         trs += f"""
         <tr>
-            <td width="30%" bgcolor="{bg}" style="background-color:{bg}; padding:7px; font-size:12.5px; font-weight:800; color:{p['blue'] if vh > va else p['sub']}; text-align:center; border-bottom:1px solid {p['bd']};">{'🔥 ' if vh > va else ''}{vh}</td>
-            <td width="40%" bgcolor="{p['row2']}" style="background-color:{p['row2']}; padding:7px; font-size:11.5px; font-weight:700; color:{p['txt']}; text-align:center; border-bottom:1px solid {p['bd']};">{lbl}</td>
-            <td width="30%" bgcolor="{bg}" style="background-color:{bg}; padding:7px; font-size:12.5px; font-weight:800; color:{p['red'] if va > vh else p['sub']}; text-align:center; border-bottom:1px solid {p['bd']};">{'🔥 ' if va > vh else ''}{va}</td>
+            <td width="30%" bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:800; color:{p['blue'] if vh > va else p['sub']}; text-align:center; border-bottom:1px solid {p['bd']};">{'🔥 ' if vh > va else ''}{vh}</td>
+            <td width="40%" bgcolor="{p['row2']}" style="background-color:{p['row2']}; padding:8px 5px; font-size:12px; font-weight:700; color:{p['txt']}; text-align:center; border-bottom:1px solid {p['bd']}; word-break:keep-all;">{lbl}</td>
+            <td width="30%" bgcolor="{bg}" style="background-color:{bg}; padding:8px 5px; font-size:12.5px; font-weight:800; color:{p['red'] if va > vh else p['sub']}; text-align:center; border-bottom:1px solid {p['bd']};">{'🔥 ' if va > vh else ''}{va}</td>
         </tr>
         """
     return f"""
     <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, naver_blog=naver_blog)}">
         <tr>
             <td colspan="3" bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:12px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
-                <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800;">🔄 HEAD-TO-HEAD &amp; 1ST LEG</div>
+                <div style="font-size:12px; color:{p['hdr_tag']}; font-weight:800;">🔄 HEAD-TO-HEAD &amp; 1ST LEG</div>
                 <div style="font-size:15.5px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">{bundle['home']} vs {bundle['away']} 맞대결 기록</div>
-                <div style="font-size:11.5px; color:{p['hdr_sub']}; margin-top:3px;">전체: {bundle['flat']['전체전적']} · 1차전: {fl}</div>
+                <div style="font-size:12px; color:{p['hdr_sub']}; margin-top:4px; line-height:1.55; word-break:keep-all;">전체: {raw_all}<br>1차전: {fl}</div>
             </td>
         </tr>
         {trs}
@@ -956,8 +1054,8 @@ def _generate_compact_scout_html(h_rpt, a_rpt, theme_mode="dark", max_w="480px",
         r5 = "".join(r["recent5_list"])
         rows += f"""
         <tr>
-            <td bgcolor="{bg}" style="background-color:{bg}; padding:11px 14px; font-size:12px; color:{p['body']}; line-height:1.8; text-align:left; border-bottom:1px solid {p['bd']};">
-                <div style="font-weight:900; color:{col}; font-size:13px; margin-bottom:2px;">{side} {r['team']} ({r['grade']} · {r['radar_avg']}점 · {r['w']}승{r['d']}무{r['l']}패)</div>
+            <td bgcolor="{bg}" style="background-color:{bg}; padding:11px 14px; font-size:12.5px; color:{p['body']}; line-height:1.8; text-align:left; border-bottom:1px solid {p['bd']}; word-break:keep-all;">
+                <div style="font-weight:900; color:{col}; font-size:13.5px; margin-bottom:2px;">{side} {r['team']} ({r['grade']} · {r['radar_avg']}점 · {r['w']}승{r['d']}무{r['l']}패)</div>
                 • 소속 리그 순위: 득점 <b>{r['rank_gf']}</b> · 최소실점 <b>{r['rank_ga']}</b><br>
                 • 최근 5전: <b>{r5}</b> · {r['sel_ou']}오버 <b>{r['sel_ov_pct']}%</b> · 승 ROI <b>{r['roi_pct']:+.1f}%</b> · xGD <b>{r['xgd']:+.2f}</b>
             </td>
@@ -967,8 +1065,8 @@ def _generate_compact_scout_html(h_rpt, a_rpt, theme_mode="dark", max_w="480px",
     <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, naver_blog=naver_blog)}">
         <tr>
             <td bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:12px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
-                <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800;">📋 TEAM SCOUTING SUMMARY</div>
-                <div style="font-size:16px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">양 팀 시즌 스카우팅 핵심 요약</div>
+                <div style="font-size:12px; color:{p['hdr_tag']}; font-weight:800;">📋 TEAM SCOUTING SUMMARY</div>
+                <div style="font-size:15.5px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">양 팀 시즌 스카우팅 핵심 요약</div>
             </td>
         </tr>
         {rows}
@@ -989,18 +1087,20 @@ def _generate_cross_validation_card_html(
     """② 모델 교차 검증 카드: 과거 배당 통계 순위(tab7 연동) vs AI 전력·부상 시뮬레이션 간극 비교"""
     p = _get_palette(theme_mode, naver_blog=naver_blog)
     hm, aw = prev["home"], prev["away"]
+    fs_sub = "12px" if is_mobile else "11px"
+    fs_body = "12.5px" if is_mobile else "12px"
 
     if not rank_item or rank_item.get("best_code") == "N" or rank_item.get("best_total", 0) == 0:
         return f"""
         <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, naver_blog=naver_blog)}">
             <tr>
                 <td bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:12px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
-                    <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800;">🔀 CROSS-VALIDATION · 과거 배당 순위 vs AI 시뮬레이션</div>
+                    <div style="font-size:{fs_sub}; color:{p['hdr_tag']}; font-weight:800;">🔀 CROSS-VALIDATION · 과거 배당 순위 vs AI 시뮬레이션</div>
                     <div style="font-size:15.5px; font-weight:800; color:{p['hdr_fg']}; margin-top:2px;">모델 교차 검증 결과</div>
                 </td>
             </tr>
             <tr>
-                <td bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:12px 14px; font-size:12.5px; color:{p['sub']}; text-align:left;">
+                <td bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:12px 14px; font-size:{fs_body}; color:{p['sub']}; text-align:left; line-height:1.7; word-break:keep-all;">
                     ⚪ 현재 이 경기의 배당 구간과 일치하는 과거 동일배당 표본이 없어, <b>AI 전력·부상 시뮬레이션(홈 {sim['hw_pct']}% · 무 {sim['dr_pct']}% · 원정 {sim['aw_pct']}%)</b>을 단독 참고하시기 바랍니다.
                 </td>
             </tr>
@@ -1016,7 +1116,9 @@ def _generate_cross_validation_card_html(
     adj_sc = rank_item["best_adj"]
     ou_l = rank_item.get("ou_line", prev["ou_line"])
     bm_cnt = rank_item.get("active_bm_cnt", 11)
-    qual_txt = "" if rank_item.get("qualified", True) else " · 소표본 주의"
+    is_small = (tot < 5) or (not rank_item.get("qualified", True))
+    small_badge = " (소표본)" if is_small else ""
+    qual_txt = " · 소표본 주의" if is_small else ""
 
     # 동일 항목 기준 AI 시뮬레이션 확률 매칭
     if code == "H":
@@ -1044,20 +1146,26 @@ def _generate_cross_validation_card_html(
     abs_gap = abs(gap)
     same_dir = (ai_top == code)
 
+    # 방향 일치/불일치 문구 충돌 완전 해소
     if same_dir and abs_gap <= 10.0:
-        verdict_txt = f"🟢 완전 일치 (간극 {gap:+.1f}%p)"
+        verdict_txt = f"🟢 방향 일치 · 수치 근접{small_badge} (간극 {gap:+.1f}%p)"
         verdict_col = p["green"]
         verdict_desc = "과거 배당 통계와 현재 전력·부상 시뮬레이션이 같은 방향·유사한 확률로 수렴합니다."
-    elif same_dir and abs_gap <= 18.0:
-        verdict_txt = f"🟡 방향 일치 · 수치 차이 (간극 {gap:+.1f}%p)"
+    elif same_dir:
+        verdict_txt = f"🟡 방향 일치 · 확률 간극 주의{small_badge} (간극 {gap:+.1f}%p)"
         verdict_col = p["gold"]
-        verdict_desc = "두 모델의 우세 방향은 같으나, 당일 전력/결장 변수로 인해 확률 폭에 차이가 발생했습니다."
+        verdict_desc = "두 모델이 가리키는 방향은 같으나, 표본 크기 또는 당일 결장·전력 변수로 확률 폭에 차이가 발생했습니다."
     else:
-        verdict_txt = f"🔴 불일치 · 간극 주의 (간극 {gap:+.1f}%p)"
+        verdict_txt = f"🔴 방향 불일치 · 간극 주의{small_badge} (간극 {gap:+.1f}%p)"
         verdict_col = p["red"]
-        verdict_desc = "과거 배당 패턴과 현재 경기력·결장 변수가 서로 다른 신호를 보이고 있어 신중한 해석이 필요합니다."
+        verdict_desc = "과거 배당 패턴과 현재 경기력·결장 시뮬레이션이 서로 다른 방향을 가리키고 있어 신중한 해석이 필요합니다."
 
-    # 원인 1줄 자동 분석
+    small_lead_html = (
+        f"<b style='color:{p['gold']};'>⚠️ 소표본 주의 ({tot}건):</b> "
+        f"과거 동일배당 표본이 5건 미만으로 적어 과거 통계 비중을 낮게 보시고, AI 전력·결장 시뮬레이션을 중심으로 참고하세요.<br>"
+        if is_small else ""
+    )
+
     h_drop = float(sim["h_inj"].get("atk_drop_pct", 0.0))
     a_drop = float(sim["a_inj"].get("atk_drop_pct", 0.0))
     h_cnt = int(sim["h_inj"].get("count", 0))
@@ -1069,43 +1177,44 @@ def _generate_cross_validation_card_html(
     else:
         cause_txt = "과거 배당 평균 분포 대비 올 시즌 양 팀 xG·득실 효율 차이 반영"
 
-    pad_v = "10px 6px" if is_mobile else "12px 10px"
+    pad_v = "10px 5px" if is_mobile else "12px 10px"
     num_sz = "18px" if is_mobile else "21px"
 
     return f"""
     <table width="100%" cellpadding="0" cellspacing="0" style="{_tbl_style(p, max_w=max_w, accent=True, naver_blog=naver_blog)}">
         <tr>
             <td colspan="3" bgcolor="{p['hdr_bg']}" style="background-color:{p['hdr_bg']}; padding:12px 14px; text-align:left; border-bottom:1px solid {p['bd_str']};">
-                <div style="font-size:11px; color:{p['hdr_tag']}; font-weight:800;">🔀 MODEL CROSS-VALIDATION · 당일 전경기 순위 연동</div>
-                <div style="font-size:16px; font-weight:900; color:{p['hdr_fg']}; margin-top:2px;">
+                <div style="font-size:{fs_sub}; color:{p['hdr_tag']}; font-weight:800;">🔀 MODEL CROSS-VALIDATION · 당일 전경기 순위 연동</div>
+                <div style="font-size:15.5px; font-weight:900; color:{p['hdr_fg']}; margin-top:2px; word-break:keep-all;">
                     과거 배당 통계 순위: <span style="color:{p['gold']};">전체 {tot_rk}경기 중 {rk}위</span>
-                    <span style="font-size:11.5px; color:{p['hdr_sub']}; font-weight:600;">(신뢰도 {adj_sc}점{qual_txt})</span>
+                    <span style="font-size:{fs_sub}; color:{p['hdr_sub']}; font-weight:600;">(신뢰도 {adj_sc}점{qual_txt})</span>
                 </div>
-                <div style="font-size:12.5px; font-weight:800; color:{verdict_col}; margin-top:5px;">{verdict_txt}</div>
+                <div style="font-size:12.5px; font-weight:800; color:{verdict_col}; margin-top:5px; word-break:keep-all;">{verdict_txt}</div>
             </td>
         </tr>
         <tr>
             <td width="34%" bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:{pad_v}; text-align:center; border-right:1px solid {p['bd']}; border-bottom:1px solid {p['bd']};">
-                <div style="font-size:11px; color:{p['sub']}; font-weight:700;">📊 과거 배당 통계</div>
+                <div style="font-size:{fs_sub}; color:{p['sub']}; font-weight:700;">📊 과거 배당 통계</div>
                 <div style="font-size:{num_sz}; font-weight:900; color:{p['blue']}; margin-top:2px;">{hist_prob:.1f}%</div>
-                <div style="font-size:10.5px; color:{p['sub']};">{item_name} ({hits}/{tot}건)</div>
+                <div style="font-size:{fs_sub}; color:{p['sub']};">{item_name} ({hits}/{tot}건)</div>
             </td>
             <td width="33%" bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:{pad_v}; text-align:center; border-right:1px solid {p['bd']}; border-bottom:1px solid {p['bd']};">
-                <div style="font-size:11px; color:{p['sub']}; font-weight:700;">🤖 AI 데이터 시뮬</div>
+                <div style="font-size:{fs_sub}; color:{p['sub']}; font-weight:700;">🤖 AI 데이터 시뮬</div>
                 <div style="font-size:{num_sz}; font-weight:900; color:{p['txt']}; margin-top:2px;">{sim_prob:.1f}%</div>
-                <div style="font-size:10.5px; color:{p['sub']};">부상반영 10,000회</div>
+                <div style="font-size:{fs_sub}; color:{p['sub']};">부상반영 10,000회</div>
             </td>
             <td width="33%" bgcolor="{p['row1']}" style="background-color:{p['row1']}; padding:{pad_v}; text-align:center; border-bottom:1px solid {p['bd']};">
-                <div style="font-size:11px; color:{p['sub']}; font-weight:700;">📐 모델 간극 (Gap)</div>
+                <div style="font-size:{fs_sub}; color:{p['sub']}; font-weight:700;">📐 모델 간극 (Gap)</div>
                 <div style="font-size:{num_sz}; font-weight:900; color:{verdict_col}; margin-top:2px;">{gap:+.1f}%p</div>
-                <div style="font-size:10.5px; color:{p['sub']};">{'방향 일치' if same_dir else '방향 불일치'}</div>
+                <div style="font-size:{fs_sub}; color:{p['sub']};">{'방향 일치' if same_dir else '방향 불일치'}</div>
             </td>
         </tr>
         <tr>
-            <td colspan="3" bgcolor="{p['row2']}" style="background-color:{p['row2']}; padding:10px 14px; font-size:12px; color:{p['body']}; line-height:1.75; text-align:left;">
+            <td colspan="3" bgcolor="{p['row2']}" style="background-color:{p['row2']}; padding:10px 14px; font-size:{fs_body}; color:{p['body']}; line-height:1.8; text-align:left; word-break:keep-all;">
+                {small_lead_html}
                 <b style="color:{p['txt']};">• 교차 해석:</b> {verdict_desc}<br>
                 <b style="color:{p['txt']};">• 주요 원인:</b> {cause_txt} <span style="color:{p['sub']};">({bm_cnt}개사 배당 통계 대조)</span><br>
-                <span style="font-size:11px; color:{p['sub']};">※ 특정 결과를 권유하지 않으며, 과거 배당 통계와 AI 전력 분석의 일치·간극 데이터만 객관적으로 제공합니다.</span>
+                <span style="font-size:{fs_sub}; color:{p['sub']};">※ 특정 결과를 권유하지 않으며, 과거 배당 통계와 AI 전력 분석의 일치·간극 데이터만 객관적으로 제공합니다.</span>
             </td>
         </tr>
     </table>
@@ -1123,6 +1232,7 @@ def _assemble_all_in_one_html(
     df_stats,
     df_filtered,
     bm_lookup,
+    hide_ov_names=True,
 ):
     """체크된 10개 파트 + 플랫폼(네이버 카페/블로그/구글) + 화면폭(모바일/PC)에 맞춰 HTML 조립"""
     from tabs.tab8_scouting import (
@@ -1160,7 +1270,7 @@ def _assemble_all_in_one_html(
 
     blocks = []
 
-    # 📱 모바일 최적화형 전용 상단 안내 배너 (PC 전체 데이터 확인 유도)
+    # 📱 모바일 최적화형 전용 초슬림 1줄 상단 바
     if is_mobile:
         blocks.append(_build_mobile_notice_block(theme_mode=eff_theme, max_w=max_w, naver_blog=is_naver_blog))
 
@@ -1188,6 +1298,7 @@ def _assemble_all_in_one_html(
                 so_rows, prev["hc_line"], prev["ou_line"],
                 tol=SAME_ODDS_TOL, theme_mode=eff_theme, max_w=max_w,
                 naver_blog=is_naver_blog, is_mobile=is_mobile,
+                hide_ov_names=hide_ov_names,
             )
         )
 
@@ -1301,9 +1412,11 @@ def _assemble_all_in_one_html(
 
     # 하단 면책 조항 1회만 부착
     if inc_disc:
-        blocks.append(_build_disclaimer_block(theme_mode=eff_theme, max_w=max_w, naver_blog=is_naver_blog))
+        blocks.append(_build_disclaimer_block(theme_mode=eff_theme, max_w=max_w, naver_blog=is_naver_blog, is_mobile=is_mobile))
 
-    return "\n<br>\n".join(blocks), eff_theme
+    # 공개본 최종 보정 (+EV/우세 중립화 + PC 홈/원정 (N전) nowrap)
+    joined_html = "\n<br>\n".join(blocks)
+    return _polish_public_html(joined_html), eff_theme
 
 
 def render_all_in_one_report(
@@ -1391,11 +1504,17 @@ def render_all_in_one_report(
     layout_mode = c_p2.radio(
         "📐 화면 폭 레이아웃",
         [
-            "📱 모바일 최적화형 (480px · 핵심 요약 + PC 안내 포함)",
+            "📱 모바일 최적화형 (480px · 핵심 요약 + 초슬림 PC 안내)",
             "💻 PC 표준형 (820px · 10개 파트 전체 풀버전)",
         ],
         index=1,
         key="aio_layout_mode",
+    )
+
+    hide_ov_names = st.checkbox(
+        "🔒 해외 개별 업체명 숨기기 (공개용 권장 · 체크 시 '배트맨 + 해외 통합 합산' 2줄만 표기)",
+        value=True,
+        key="aio_hide_ov_names",
     )
 
     st.markdown("##### ☑️ 포함할 분석 파트 선택 (10개 전체 파트 자유 조합)")
@@ -1460,7 +1579,6 @@ def render_all_in_one_report(
             ov_dict = fx.get("ov_odds_dict", {})
             hc_l, ou_l = float(fx.get("hc_line", -1.0)), float(fx.get("ou_line", 2.5))
 
-            # 당일 배당 순위 맵이 없으면 즉시 산출
             cur_rank_map = st.session_state.get("t8_aio_rank_map")
             if not cur_rank_map:
                 all_bms = ["배트맨"] + [b for b in overseas_bookmakers if b != "배트맨"]
@@ -1552,6 +1670,7 @@ def render_all_in_one_report(
         final_html, eff_theme = _assemble_all_in_one_html(
             bundle, sel_parts, platform_mode, layout_mode, theme_mode, inc_disc,
             ob_cfg, df_stats, df_filtered, bm_lookup,
+            hide_ov_names=hide_ov_names,
         )
 
         st.success(
@@ -1561,7 +1680,7 @@ def render_all_in_one_report(
         est_h = min(3400, 540 + cnt_sel * 320)
         render_clipboard_component(
             final_html,
-            f"t8_aio_v3_{fx['home']}_{fx['away']}_{cnt_sel}_{eff_theme}_{layout_mode[:2]}_{platform_mode[:2]}_{int(inc_disc)}",
+            f"t8_aio_v4_{fx['home']}_{fx['away']}_{cnt_sel}_{eff_theme}_{layout_mode[:2]}_{platform_mode[:2]}_{int(inc_disc)}_{int(hide_ov_names)}",
             height=est_h,
             include_disclaimer=inc_disc,
             theme_mode=eff_theme,
