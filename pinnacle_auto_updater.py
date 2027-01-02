@@ -8,13 +8,14 @@ from google.oauth2.service_account import Credentials
 
 KST = timezone(timedelta(hours=9))
 
-# 12개 리그 (시트 리그명: The Odds API 키)
+# 13개 리그 (시트 리그명: The Odds API 키)
 LEAGUE_TO_API_KEY = {
     "PL": "soccer_epl",
     "챔피언십": "soccer_efl_champ",
     "라리가": "soccer_spain_la_liga",
     "분데스리가": "soccer_germany_bundesliga",
     "세리에A": "soccer_italy_serie_a",
+    "리그앙": "soccer_france_ligue_one",
     "에레디비시": "soccer_netherlands_eredivisie",
     "포르투갈1부": "soccer_portugal_primeira_liga",
     "튀르키예1부": "soccer_turkey_super_league",
@@ -211,7 +212,7 @@ def main():
 
     event_map = {r[0]: idx for idx, r in enumerate(kept_rows)}
 
-    # 5) 무료 /events API로 12개 리그 향후 48시간 경기 일정 수집 (크레딧 0 소모)
+    # 5) 무료 /events API로 13개 리그 향후 48시간 경기 일정 수집 (크레딧 0 소모)
     horizon_utc = now_utc + timedelta(hours=48)
     new_events_cnt = 0
     last_rem, last_used = "?", "?"
