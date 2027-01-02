@@ -82,6 +82,7 @@ def _polish_public_html(html_str):
     1) 추천/권유 오해 문구 중립화 ('가치 배당(+EV)', '우세', '우세팀 하이라이트')
     2) PC '🏠 홈 (N전)' / '🚗 원정 (N전)' 두 줄 꺾임 방지 (white-space: nowrap)
     3) PC 배당대 맞춤 전적 · 맞대결(H2H) 3전 미만(1~2전) 소표본 100% -> '표본 부족' 통일
+       (단, 포아송·시뮬레이션 예상 스코어 등 모델 계산 확률은 예외로 원형 유지)
     """
     s = str(html_str)
     s = s.replace("가치 배당(+EV)", "배당 대비 모델 괴리율 (단순 산출·오차 주의)")
@@ -115,8 +116,11 @@ def _polish_public_html(html_str):
     )
 
     # 1~2전 단독 표본 셀 내부의 승률/적중/오버/언더 % -> 표본 부족 통일
+    # (포아송·시뮬레이션 예상 스코어 등 모델 계산값 셀은 제외)
     def _mask_small_td(m):
         td_html = m.group(0)
+        if any(k in td_html for k in ("포아송", "예상 스코어", "최다 스코어", "시뮬")):
+            return td_html
         if re.search(r"(?<!\d)(?:[3-9]|\d{2,})전", td_html):
             return td_html
         if re.search(r"(?<!\d)[12]전", td_html):
@@ -125,7 +129,11 @@ def _polish_public_html(html_str):
                 r"\1 \2표본 부족",
                 td_html,
             )
-            td_html = re.sub(r"\(\s*\d+(?:\.\d+)?%\s*\)", "(표본 부족)", td_html)
+            td_html = re.sub(
+                r"(?<!\d:\d\s)(?<!\d:\d)\(\s*\d+(?:\.\d+)?%\s*\)",
+                "(표본 부족)",
+                td_html,
+            )
         return td_html
 
     s = re.sub(r"<td\b[^>]*>(?:(?!<td\b)[\s\S])*?</td>", _mask_small_td, s, flags=re.IGNORECASE)
@@ -589,7 +597,7 @@ def _generate_injury_detail_card_html(home_team, away_team, h_split_inj, a_split
         {_pc_rows(away_team, "🚗 원정", p["red"], a_conf, a_gtd)}
     </table>
     """
-# ==================== PART 1 끝 (기존 PART 2·3은 수정 없이 그대로 유지!) ====================
+# ==================== PART 1 끝 (기존 PART 2·3은 그대로 유지!) ====================
 # ==================== PART 2 시작 ====================
 import numpy as np
 
